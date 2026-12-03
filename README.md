@@ -77,7 +77,9 @@ Setup: esegui `supabase_features.sql` e `supabase_expenses.sql` nel SQL Editor.
 
 ## Notifiche email
 
-Email automatiche al dipendente: richiesta ricevuta, approvata (anche parzialmente), non approvata, modificata, revocata, eliminata; promemoria fattura il 25 del mese e sollecito il 3 del mese successivo se la fattura non è validata. Gli admin ricevono un avviso per ogni nuova richiesta (disattivabile con `NOTIFY_ADMINS=false`). Ogni invio è registrato in `notification_log`.
+Email automatiche al dipendente solo quando l'HR **approva** (anche parzialmente), **non approva** o **modifica** (anche revoca) una sua richiesta. Nessuna email per richiesta ricevuta o eliminata, né avvisi agli admin.
+
+**Promemoria fatture** (il 25 del mese e sollecito il 3 del mese successivo se la fattura non è validata): opzionali, si attivano/disattivano dal tab **Comunicazioni → Email automatiche** (tabella `app_settings`, chiave `invoice_reminders`, default disattivati; esegui `supabase_app_settings.sql`). Il pulsante *Invia promemoria fattura* nella scheda dipendente funziona sempre. Ogni invio è registrato in `notification_log`.
 
 Setup una tantum:
 
@@ -86,6 +88,15 @@ Setup una tantum:
 3. **Secrets** della funzione: `RESEND_API_KEY`, `MAIL_FROM` (es. `Marathonbet HR <hr@marathonbet.it>`), opzionali `PORTAL_URL`, `MAIL_REPLY_TO`, `NOTIFY_ADMINS`.
 4. **SQL Editor**: esegui `supabase_modules_notifications.sql` (genera da solo il segreto condiviso nel Vault).
 5. Prova dalla scheda di un dipendente con **Invia email di prova**.
+
+## Comunicazioni (mailing list)
+
+Tab **Comunicazioni** (solo admin): scrivi a **tutto il team**, a **un reparto** o a **persone selezionate**. Ogni destinatario riceve la propria email (gli indirizzi degli altri non sono visibili), che inizia con "Ciao" e il suo nome; `{nome}` nel testo o nell'oggetto diventa il nome di battesimo. Le comunicazioni arrivano anche a chi ha disattivato le notifiche automatiche. Ogni invio è registrato in `notification_log` (kind `broadcast`) e compare in *Inviate di recente*.
+
+- **Invia dal portale**: passa dalla Edge Function `send-notifications` (serve Resend configurato, vedi *Notifiche email*).
+- **Apri in Outlook**: apre una nuova email nel programma di posta con i destinatari in Ccn (funziona anche senza Resend; testo non personalizzato per nome).
+
+Dopo l'aggiornamento ripubblica la Edge Function `send-notifications` con il nuovo `send-notifications.ts`.
 
 ## Sicurezza
 
