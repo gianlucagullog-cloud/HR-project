@@ -329,6 +329,7 @@ function bindEvents() {
       state.activeView = button.dataset.viewTarget;
       if (state.activeView === "employees") openDirectory();
       if (state.activeView === "costs") renderCosts(true);
+      if (state.activeView === "mail") openMailing();
       if (MY_VIEWS.includes(state.activeView)) loadMyCard();
       syncViewUI();
     });
@@ -4303,4 +4304,207 @@ function escapeHtml(s) {
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#39;");
+}
+
+// =====================================================================
+// COMUNICAZIONI (mailing list admin → una persona, un reparto, tutti)
+// =====================================================================
+const mailEl = (id) => document.getElementById(id);
+const mailState = { selected: new Set(), wired: false };
+
+function mailDeptOf(id) {
+  return getPay(id).department || "Senza reparto";
+}
+
+function mailCandidates() {
+  return state.employees
+    .filter((e) => e.email)
+    .slice()
+    .sort((a, b) => (a.fullName || "").localeCompare(b.fullName || "", "it"));
+}
+
+function mailRecipients() {
+  const scope = mailEl("mailScope").value;
+  const all = mailCandidates();
+  if (scope === "dept") return all.filter((e) => mailDeptOf(e.id) === mailEl("mailDept").value);
+  if (scope === "people") return all.filter((e) => mailState.selected.has(e.id));
+  return all;
+}
+
+function renderMailForm() {
+  const scope = mailEl("mailScope").value;
+  mailEl("mailDeptWrap").classList.toggle("hidden", scope !== "dept");
+  mailEl("mailPeopleWrap").classList.toggle("hidden", scope !== "people");
+
+  const depts = [...new Set(mailCandidates().map((e) => mailDeptOf(e.id)))].sort((a, b) => a.localeCompare(b, "it"));
+  const curDept = mailEl("mailDept").value;
+  mailEl("mailDept").innerHTML = depts.map((d) => {
+    const n = mailCandidates().filter((e) => mailDeptOf(e.id) === d).length;
+    return `<option value="${escapeHtml(d)}"${d === curDept ? " selected" : ""}>${escapeHtml(d)} (${n})</option>`;
+  }).join("");
+
+  mailEl("mailPeople").innerHTML = mailCandidates().map((e) => `
+    <label class="checkbox-line mail-person">
+      <input type="checkbox" data-mail-person="${e.id}"${mailState.selected.has(e.id) ? " checked" : ""} />
+      <span><strong>${escapeHtml(e.fullName || e.email)}</strong>
+        <small class="muted">${escapeHtml(mailDeptOf(e.id))} · ${escapeHtml(e.email)}</small></span>
+    </label>`).join("");
+
+  const rec = mailRecipients();
+  mailEl("mailRecipients").innerHTML = rec.length
+    ? `<strong>${rec.length} ${rec.length === 1 ? "destinatario" : "destinatari"}:</strong> ${rec.map((e) => escapeHtml(e.fullName || e.email)).join(", ")}`
+    : `<span class="muted">Nessun destinatario selezionato.</span>`;
+}
+
+function wireMailing() {
+  if (mailState.wired || !mailEl("mailForm")) return;
+  mailState.wired = true;
+  ["mailScope", "mailDept"].forEach((id) => mailEl(id).addEventListener("change", renderMailForm));
+  mailEl("mailPeople").addEventListener("change", (e) => {
+    const id = e.target.dataset?.mailPerson;
+    if (!id) return;
+    if (e.target.checked) mailState.selected.add(id); else mailState.selected.delete(id);
+    renderMailForm();
+  });
+  mailEl("mailForm").addEventListener("submit", (e) => { e.preventDefault(); sendMailing(); });
+  mailEl("mailOutlook").addEventListener("click", openMailingInOutlook);
+  mailEl("setInvoiceReminders")?.addEventListener("change", saveInvoiceReminders);
+}
+
+function openMailing() {
+  wireMailing();
+  renderMailForm();
+  loadMailHistory();
+  loadAppSettings();
+}
+
+// Impostazioni email automatiche (tabella app_settings, solo admin)
+async function loadAppSettings() {
+  const box = mailEl("setInvoiceReminders");
+  if (!box) return;
+  const { data, error } = await supabaseClient.from("app_settings").select("value").eq("key", "invoice_reminders").maybeSingle();
+  if (error) {
+    box.disabled = true;
+    setStatus(mailEl("settingsStatus"), `Impostazione non disponibile: esegui supabase_app_settings.sql (${error.message}).`, "error");
+    return;
+  }
+  box.disabled = false;
+  box.checked = data?.value === true;
+}
+
+async function saveInvoiceReminders(e) {
+  const on = e.target.checked;
+  const status = mailEl("settingsStatus");
+  e.target.disabled = true;
+  const { error } = await supabaseClient.from("app_settings")
+    .upsert({ key: "invoice_reminders", value: on, updated_at: new Date().toISOString(), updated_by: state.profile?.id || null });
+  e.target.disabled = false;
+  if (error) {
+    e.target.checked = !on;
+    return setStatus(status, `Non salvato: ${error.message}`, "error");
+  }
+  setStatus(status, on ? "Promemoria fatture attivati (25 del mese e sollecito il 3)." : "Promemoria fatture disattivati.", "success");
+}
+
+function mailValues() {
+  const subject = mailEl("mailSubject").value.trim();
+  const message = mailEl("mailBody").value.trim();
+  const rec = mailRecipients();
+  if (!rec.length) throw new Error("seleziona almeno un destinatario");
+  if (!subject || !message) throw new Error("scrivi oggetto e messaggio");
+  return { subject, message, rec };
+}
+
+async function sendMailing() {
+  const status = mailEl("mailStatus");
+  const btn = mailEl("mailSend");
+  let v;
+  try { v = mailValues(); } catch (e) { return setStatus(status, `Impossibile inviare: ${e.message}.`, "error"); }
+  const who = v.rec.length === 1 ? v.rec[0].fullName : `${v.rec.length} persone`;
+  if (!confirm(`Inviare "${v.subject}" a ${who}?`)) return;
+
+  btn.disabled = true;
+  setStatus(status, `Invio a ${who} in corso…`);
+  try {
+    const { data, error } = await supabaseClient.functions.invoke("send-notifications", {
+      body: { event: "broadcast", subject: v.subject, message: v.message, employee_ids: v.rec.map((e) => e.id) }
+    });
+    if (error) {
+      let msg = error.message;
+      try { msg = (await error.context.json()).error || msg; } catch (_) { /* risposta non JSON */ }
+      throw new Error(msg);
+    }
+    const list = data?.sent || [];
+    const ok = list.filter((x) => x.status === "sent");
+    const ko = list.filter((x) => x.status === "error");
+    if (!ok.length && ko.length) throw new Error(ko[0].error);
+    setStatus(status, ko.length
+      ? `Inviata a ${ok.length} su ${list.length}. Non inviata a: ${ko.map((x) => x.to).join(", ")} (${ko[0].error}).`
+      : `Email inviata a ${ok.length} ${ok.length === 1 ? "persona" : "persone"}.`, ko.length ? "error" : "success");
+    if (!ko.length) { mailEl("mailSubject").value = ""; mailEl("mailBody").value = ""; }
+  } catch (e) {
+    const msg = /RESEND_API_KEY|MAIL_FROM/.test(e.message)
+      ? "il servizio email non è ancora configurato (mancano RESEND_API_KEY e MAIL_FROM nei Secrets della Edge Function). Intanto puoi usare «Apri in Outlook»."
+      : e.message;
+    setStatus(status, `Email non inviata: ${msg}`, "error");
+  } finally {
+    btn.disabled = false;
+    loadMailHistory();
+  }
+}
+
+// Alternativa senza servizio email: nuova email nel programma di posta, destinatari in Ccn
+function openMailingInOutlook() {
+  const status = mailEl("mailStatus");
+  let v;
+  try { v = mailValues(); } catch (e) { return setStatus(status, `Impossibile aprire la mail: ${e.message}.`, "error"); }
+  const first = v.rec.length === 1 ? (v.rec[0].fullName || "").split(" ")[0] : "a tutti";
+  const fill = (s) => s.replaceAll("{nome}", first);
+  const body = `Ciao ${first},\n\n${fill(v.message)}`;
+  const me = state.profile?.email || "";
+  const bcc = v.rec.map((e) => e.email).filter((m) => m !== me);
+  const url = v.rec.length === 1
+    ? `mailto:${encodeURIComponent(v.rec[0].email)}?subject=${encodeURIComponent(fill(v.subject))}&body=${encodeURIComponent(body)}`
+    : `mailto:${encodeURIComponent(me)}?bcc=${bcc.map(encodeURIComponent).join(",")}&subject=${encodeURIComponent(fill(v.subject))}&body=${encodeURIComponent(body)}`;
+  if (url.length > 1900) {
+    setStatus(status, "Testo troppo lungo per aprirlo in Outlook: accorcialo o usa «Invia dal portale».", "error");
+    return;
+  }
+  window.location.href = url;
+  setStatus(status, `Email aperta nel programma di posta (${v.rec.length} ${v.rec.length === 1 ? "destinatario" : "destinatari in Ccn"}).`, "success");
+}
+
+async function loadMailHistory() {
+  const body = mailEl("mailHistory");
+  if (!body) return;
+  const { data, error } = await supabaseClient.from("notification_log")
+    .select("ref_key, subject, recipient, status, error, created_at")
+    .eq("kind", "broadcast").order("created_at", { ascending: false }).limit(500);
+  if (error) {
+    body.innerHTML = `<tr><td colspan="4" class="muted">Storico non disponibile: ${escapeHtml(error.message)}</td></tr>`;
+    return;
+  }
+  const groups = [];
+  const byRef = {};
+  (data || []).forEach((r) => {
+    if (!byRef[r.ref_key]) { byRef[r.ref_key] = { ...r, rows: [] }; groups.push(byRef[r.ref_key]); }
+    byRef[r.ref_key].rows.push(r);
+  });
+  body.innerHTML = groups.length ? groups.slice(0, 20).map((g) => {
+    const sent = g.rows.filter((r) => r.status === "sent").length;
+    const err = g.rows.filter((r) => r.status === "error");
+    const names = g.rows.map((r) => getEmployeeByEmail(r.recipient)?.fullName || r.recipient);
+    return `<tr>
+      <td>${escapeHtml(new Date(g.created_at).toLocaleString("it-IT", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }))}</td>
+      <td>${escapeHtml(g.subject || "")}</td>
+      <td title="${escapeHtml(names.join(", "))}">${g.rows.length === 1 ? escapeHtml(names[0]) : `${g.rows.length} persone`}</td>
+      <td>${err.length
+        ? `<span class="badge Rejected" title="${escapeHtml(err[0].error || "")}">${sent}/${g.rows.length} inviate</span>`
+        : `<span class="badge Approved">Inviata</span>`}</td>
+    </tr>`;
+  }).join("") : `<tr><td colspan="4" class="muted">Nessuna comunicazione inviata finora.</td></tr>`;
+}
+
+function getEmployeeByEmail(email) {
+  return state.allUsers.find((u) => (u.email || "").toLowerCase() === String(email || "").toLowerCase());
 }
