@@ -976,3 +976,11 @@ body.no-expenses .module-expenses { display: none !important; }
 .check-row span { display: grid; gap: 2px; }
 #empForm .inv-field.hidden { display: none; }
 .module-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+/* Comunicazioni */
+.mail-label { display: block; font-size: 0.8rem; font-weight: 600; color: var(--muted); margin-bottom: 6px; }
+.mail-people { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 6px 16px;
+  max-height: 260px; overflow: auto; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
+.mail-person span { display: flex; flex-direction: column; line-height: 1.3; }
+.mail-person small { font-size: 0.76rem; }
+.mail-recipients { margin: 0; font-size: 0.88rem; }
