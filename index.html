@@ -120,6 +120,7 @@
           <button class="nav-item admin-only" data-view-target="calendar" type="button">Calendario</button>
           <button class="nav-item admin-only" data-view-target="costs" type="button">Costi</button>
           <button class="nav-item admin-only" data-view-target="employees" type="button">Dipendenti</button>
+          <button class="nav-item admin-only" data-view-target="mail" type="button">Comunicazioni</button>
           <button class="nav-item admin-only" data-view-target="users" type="button">Utenti <span class="badge-count hidden" id="usersBadge">0</span></button>
         </nav>
 
@@ -685,6 +686,75 @@
         </section>
 
         <!-- UTENTI (admin) -->
+        <!-- COMUNICAZIONI (admin) -->
+        <section class="view-panel admin-only" data-view="mail">
+          <div class="page-head">
+            <div>
+              <h1>Comunicazioni</h1>
+              <p class="muted">Scrivi a una persona, a un reparto o a tutto il team. Ognuno riceve la propria email.</p>
+            </div>
+          </div>
+
+          <article class="card">
+            <h2>Email automatiche</h2>
+            <p class="muted">Al dipendente arriva un'email quando una sua richiesta viene approvata, non approvata o modificata dall'HR.</p>
+            <label class="checkbox-line">
+              <input type="checkbox" id="setInvoiceReminders" />
+              <span><strong>Promemoria fatture</strong> – il 25 del mese a chi ha la fatturazione attiva, e sollecito il 3 del mese dopo se la fattura non è validata</span>
+            </label>
+            <p class="status-message" id="settingsStatus"></p>
+          </article>
+
+          <article class="card">
+            <h2>Nuova comunicazione</h2>
+            <form id="mailForm" class="request-form">
+              <label>
+                <span>Destinatari</span>
+                <select id="mailScope">
+                  <option value="all">Tutto il team</option>
+                  <option value="dept">Un reparto</option>
+                  <option value="people">Persone selezionate</option>
+                </select>
+              </label>
+              <label id="mailDeptWrap" class="hidden">
+                <span>Reparto</span>
+                <select id="mailDept"></select>
+              </label>
+              <div id="mailPeopleWrap" class="full-width hidden">
+                <span class="mail-label">Persone</span>
+                <div class="mail-people" id="mailPeople"></div>
+              </div>
+              <p class="full-width mail-recipients" id="mailRecipients"></p>
+              <label class="full-width">
+                <span>Oggetto</span>
+                <input type="text" id="mailSubject" maxlength="200" required autocomplete="off" placeholder="es. Chiusura uffici 24 dicembre" />
+              </label>
+              <label class="full-width">
+                <span>Messaggio</span>
+                <textarea id="mailBody" rows="9" required placeholder="Scrivi il testo. Una riga vuota separa i paragrafi."></textarea>
+                <small class="muted">L'email inizia con "Ciao" e il nome di ciascuno. Puoi usare {nome} anche nel testo o nell'oggetto.</small>
+              </label>
+              <div class="form-actions full-width">
+                <p class="status-message" id="mailStatus"></p>
+                <button type="button" class="ghost-button" id="mailOutlook" title="Apre una nuova email nel programma di posta con i destinatari in Ccn">Apri in Outlook</button>
+                <button type="submit" class="primary-button" id="mailSend">Invia dal portale</button>
+              </div>
+            </form>
+          </article>
+
+          <article class="card">
+            <div class="card-head"><h3>Inviate di recente</h3></div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>Data</th><th>Oggetto</th><th>Destinatari</th><th>Esito</th></tr>
+                </thead>
+                <tbody id="mailHistory"></tbody>
+              </table>
+            </div>
+          </article>
+        </section>
+
         <section class="view-panel admin-only" data-view="users">
           <div class="page-head">
             <div>
