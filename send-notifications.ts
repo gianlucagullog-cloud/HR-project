@@ -7,10 +7,13 @@
 //  - email di prova (chiamata da un admin dal portale)
 //  - comunicazioni a una persona, a un reparto o a tutti (tab Comunicazioni, solo admin)
 //
-// Secrets richiesti (Edge Functions → Secrets):
+// Secrets (Edge Functions → Secrets) – invio con Gmail:
+//   GMAIL_USER          indirizzo Gmail mittente, es. nome@gmail.com
+//   GMAIL_APP_PASSWORD  password per le app di Google (16 caratteri, serve la verifica in due passaggi)
+//   MAIL_FROM_NAME      nome mostrato come mittente (opzionale, default "Marathonbet HR")
+// In alternativa a Gmail – invio con Resend (serve un dominio verificato):
 //   RESEND_API_KEY   chiave API di resend.com
-//   MAIL_FROM        es. "Marathonbet HR <hr@marathonbet.it>" (dominio verificato su Resend;
-//                    senza dominio verificato usa "onboarding@resend.dev", solo verso la tua email)
+//   MAIL_FROM        es. "HR <hr@tuodominio.com>"
 //   PORTAL_URL       es. https://hrmarathon.vercel.app   (opzionale)
 //   MAIL_REPLY_TO    indirizzo per le risposte (opzionale)
 //
@@ -71,10 +74,30 @@ function layout(title: string, name: string, paragraphs: string[], rows: [string
   </div></body></html>`;
 }
 
+// Invio: Gmail (SMTP, porta 465) se ci sono GMAIL_USER e GMAIL_APP_PASSWORD, altrimenti Resend.
+let gmailTransport: any = null;
+async function sendViaGmail(user: string, pass: string, to: string, subject: string, html: string) {
+  if (!gmailTransport) {
+    const nodemailer = (await import("npm:nodemailer@6.9.16")).default;
+    gmailTransport = nodemailer.createTransport({
+      host: "smtp.gmail.com", port: 465, secure: true, auth: { user, pass },
+    });
+  }
+  const name = Deno.env.get("MAIL_FROM_NAME") || "Marathonbet HR";
+  const replyTo = Deno.env.get("MAIL_REPLY_TO");
+  await gmailTransport.sendMail({
+    from: { name, address: user }, to, subject, html, ...(replyTo ? { replyTo } : {}),
+  });
+}
+
 async function sendMail(to: string, subject: string, html: string) {
+  const gUser = Deno.env.get("GMAIL_USER");
+  const gPass = Deno.env.get("GMAIL_APP_PASSWORD");
+  if (gUser && gPass) return await sendViaGmail(gUser, gPass.replace(/\s+/g, ""), to, subject, html);
+
   const key = Deno.env.get("RESEND_API_KEY");
   const from = Deno.env.get("MAIL_FROM");
-  if (!key || !from) throw new Error("RESEND_API_KEY o MAIL_FROM non configurati");
+  if (!key || !from) throw new Error("Servizio email non configurato: imposta GMAIL_USER e GMAIL_APP_PASSWORD (oppure RESEND_API_KEY e MAIL_FROM)");
   const replyTo = Deno.env.get("MAIL_REPLY_TO");
   const res = await fetch("https://api.resend.com/emails", {
     method: "POST",
