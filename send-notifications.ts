@@ -1,16 +1,17 @@
 // Supabase Edge Function: send-notifications
 // Email automatiche ai dipendenti (via Resend):
-//  - richiesta ricevuta / approvata / approvata parzialmente / negata /
-//    modificata / revocata / eliminata  (chiamata dal trigger su leave_requests)
-//  - promemoria fattura mensile e sollecito (chiamata da pg_cron)
+//  - richiesta approvata / approvata parzialmente / negata / modificata
+//    (anche revocata dall'HR) – chiamata dal trigger su leave_requests
+//  - promemoria fattura mensile e sollecito (pg_cron), solo se attivati nel portale
+//    (app_settings.invoice_reminders = true)
 //  - email di prova (chiamata da un admin dal portale)
+//  - comunicazioni a una persona, a un reparto o a tutti (tab Comunicazioni, solo admin)
 //
 // Secrets richiesti (Edge Functions → Secrets):
 //   RESEND_API_KEY   chiave API di resend.com
 //   MAIL_FROM        es. "Marathonbet HR <hr@marathonbet.it>" (dominio verificato su Resend;
 //                    senza dominio verificato usa "onboarding@resend.dev", solo verso la tua email)
 //   PORTAL_URL       es. https://hrmarathon.vercel.app   (opzionale)
-//   NOTIFY_ADMINS    "false" per non avvisare gli admin delle nuove richieste (opzionale)
 //   MAIL_REPLY_TO    indirizzo per le risposte (opzionale)
 //
 // Deploy con "Verify JWT" DISATTIVATO: la funzione controlla da sola
@@ -48,7 +49,8 @@ const period = (r: Leave) => r.start_date === r.end_date
   : `dal ${fmtDate(r.start_date)} al ${fmtDate(r.end_date)}`;
 const daysTxt = (r: Leave) => `${fmtDays(r.working_days)} ${Number(r.working_days) === 1 ? "giorno lavorativo" : "giorni lavorativi"}`;
 
-function layout(title: string, name: string, paragraphs: string[], rows: [string, string][] = []) {
+function layout(title: string, name: string, paragraphs: string[], rows: [string, string][] = [],
+  footer = "Email automatica del portale HR Marathonbet Italia. Per domande rispondi all'HR.") {
   const table = rows.length ? `
     <table cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse;margin:16px 0;font-size:14px">
       ${rows.map(([k, v]) => `<tr>
@@ -65,7 +67,7 @@ function layout(title: string, name: string, paragraphs: string[], rows: [string
       ${table}
       <p style="margin:20px 0 0"><a href="${PORTAL_URL}" style="display:inline-block;background:#121826;color:#fff;text-decoration:none;padding:10px 18px;border-radius:8px;font-weight:600">Apri il portale</a></p>
     </div>
-    <p style="font-size:12px;color:#8a92a3;text-align:center;margin-top:16px">Email automatica del portale HR Marathonbet Italia. Per domande rispondi all'HR.</p>
+    <p style="font-size:12px;color:#8a92a3;text-align:center;margin-top:16px">${esc(footer)}</p>
   </div></body></html>`;
 }
 
@@ -119,14 +121,8 @@ async function handleLeave(db: SupabaseClient, body: any) {
   ];
 
   let kind = "", subject = "", html = "";
-  if (op === "INSERT" && rec) {
-    kind = "request_received";
-    subject = `Richiesta di ${what} ricevuta (${fmtDate(rec.start_date)})`;
-    html = layout("Richiesta ricevuta", name, [
-      `abbiamo ricevuto la tua richiesta di <strong>${esc(what)}</strong> ${period(rec)} (${daysTxt(rec)}).`,
-      "Riceverai un'altra email quando l'HR l'avrà gestita.",
-    ], rowsOf(rec, "In attesa di approvazione"));
-  } else if (op === "UPDATE" && rec && old) {
+  // Email automatiche solo per richieste approvate, non approvate o modificate dall'HR
+  if (op === "UPDATE" && rec && old) {
     if (old.status === "Pending" && rec.status === "Approved") {
       kind = "approved";
       if (datesChanged) {
@@ -149,8 +145,8 @@ async function handleLeave(db: SupabaseClient, body: any) {
         "Per chiarimenti contatta l'HR.",
       ], rowsOf(rec, "Non approvata"));
     } else if (rec.status === "Revoked" && old.status !== "Revoked") {
-      kind = "revoked";
-      subject = `Assenza revocata: ${rec.type} ${fmtDate(rec.start_date)}`;
+      kind = "modified";
+      subject = `Richiesta di ${what} modificata: assenza revocata`;
       html = layout("Assenza revocata", name, [
         `l'assenza per <strong>${esc(what)}</strong> ${period(rec)} è stata <strong>revocata</strong> dall'HR.`,
         "I giorni tornano disponibili nel tuo saldo.",
@@ -164,38 +160,24 @@ async function handleLeave(db: SupabaseClient, body: any) {
         datesChanged ? `Prima: ${period(old)} (${daysTxt(old)}). Ora: <strong>${period(rec)}</strong> (${daysTxt(rec)}).` : "",
       ].filter(Boolean), rowsOf(rec, stato));
     }
-  } else if (op === "DELETE" && old && (old.status === "Pending" || old.status === "Approved")) {
-    kind = "deleted";
-    subject = `Richiesta di ${what} eliminata`;
-    html = layout("Richiesta eliminata", name, [
-      `la tua richiesta di <strong>${esc(what)}</strong> ${period(old)} è stata eliminata dall'HR.`,
-    ]);
   }
 
-  // Il dipendente non riceve email per le azioni fatte da lui stesso, tranne la conferma di invio
-  if (kind && (kind === "request_received" || body.actor !== r.employee_id)) {
+  // Il dipendente non riceve email per le modifiche fatte da lui stesso
+  if (kind && body.actor !== r.employee_id) {
     out.push(await deliver(db, emp, kind, r.id, subject, html));
   }
 
-  // Avviso agli admin per le nuove richieste
-  if (op === "INSERT" && rec && Deno.env.get("NOTIFY_ADMINS") !== "false") {
-    const { data: admins } = await db.from("profiles").select("*").eq("role", "admin").eq("status", "active");
-    for (const a of admins || []) {
-      if (a.id === body.actor || a.id === rec.employee_id) continue;
-      out.push(await deliver(db, a, "admin_new_request", rec.id,
-        `Nuova richiesta: ${emp.full_name} – ${rec.type} ${fmtDate(rec.start_date)}`,
-        layout("Nuova richiesta da approvare", (a.full_name || "").split(" ")[0], [
-          `<strong>${esc(emp.full_name)}</strong> ha chiesto <strong>${esc(what)}</strong> ${period(rec)} (${daysTxt(rec)}).`,
-          rec.notes ? `Note: ${esc(rec.notes)}` : "",
-        ].filter(Boolean), rowsOf(rec, "In attesa"))));
-    }
-  }
   return { sent: out };
 }
 
 // ---------------------------------------------------------------------
 // Promemoria fattura
 // ---------------------------------------------------------------------
+async function invoiceRemindersEnabled(db: SupabaseClient) {
+  const { data } = await db.from("app_settings").select("value").eq("key", "invoice_reminders").maybeSingle();
+  return data?.value === true;
+}
+
 async function handleInvoiceReminder(db: SupabaseClient, mode: "upcoming" | "overdue", onlyIds?: string[]) {
   const now = new Date();
   const ref = mode === "overdue" ? new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1)) : now;
@@ -236,6 +218,42 @@ async function handleInvoiceReminder(db: SupabaseClient, mode: "upcoming" | "ove
 }
 
 // ---------------------------------------------------------------------
+// Comunicazioni (mailing list): un admin scrive a una persona, a un reparto o a tutti.
+// Ogni destinatario riceve la propria email (gli indirizzi degli altri non sono visibili).
+// "{nome}" nell'oggetto o nel testo diventa il nome di battesimo del destinatario.
+// ---------------------------------------------------------------------
+const MAX_BROADCAST = 200;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+async function handleBroadcast(db: SupabaseClient, adminId: string, body: any) {
+  const subjectTpl = String(body.subject || "").trim().slice(0, 200);
+  const messageTpl = String(body.message || "").replace(/\r\n/g, "\n").trim().slice(0, 20000);
+  if (!subjectTpl || !messageTpl) throw new Error("Oggetto e messaggio sono obbligatori");
+  const ids: string[] = Array.isArray(body.employee_ids) ? [...new Set(body.employee_ids.map(String))] as string[] : [];
+  if (!ids.length) throw new Error("Nessun destinatario selezionato");
+  if (ids.length > MAX_BROADCAST) throw new Error(`Massimo ${MAX_BROADCAST} destinatari per invio`);
+
+  const { data: people, error } = await db.from("profiles").select("*").in("id", ids).eq("status", "active");
+  if (error) throw error;
+  const { data: sender } = await db.from("profiles").select("full_name").eq("id", adminId).single();
+  const signature = sender?.full_name ? `${sender.full_name} – Marathonbet Italia` : "HR Marathonbet Italia";
+  const refKey = crypto.randomUUID();
+
+  const out: unknown[] = [];
+  for (const [i, p] of (people || []).entries()) {
+    const first = (p.full_name || "").split(" ")[0] || p.full_name || "";
+    const fill = (s: string) => s.replaceAll("{nome}", first);
+    const paragraphs = fill(messageTpl).split(/\n{2,}/).map((para) => esc(para).replace(/\n/g, "<br>"));
+    const html = layout(fill(subjectTpl), first, [...paragraphs, `<span style="color:#5b6475">${esc(signature)}</span>`], [],
+      "Comunicazione inviata dal portale HR Marathonbet Italia. Per rispondere, rispondi a questa email.");
+    // Le comunicazioni arrivano anche a chi ha disattivato le notifiche automatiche
+    out.push(await deliver(db, { ...p, email_notifications: true }, "broadcast", refKey, fill(subjectTpl), html));
+    if (i < (people || []).length - 1) await sleep(550); // limite Resend: 2 email al secondo
+  }
+  return { ref: refKey, sent: out };
+}
+
+// ---------------------------------------------------------------------
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return json({ error: "Metodo non consentito" }, 405);
@@ -265,10 +283,14 @@ Deno.serve(async (req) => {
   try {
     if (body.event === "leave" && fromDb) return json(await handleLeave(db, body));
     if (body.event === "invoice_reminder") {
+      // Gli invii programmati (25 e 3 del mese) partono solo se attivati dall'admin nel portale;
+      // il pulsante "Invia promemoria fattura" nella scheda funziona sempre.
+      if (!adminId && !(await invoiceRemindersEnabled(db))) return json({ skipped: "promemoria fatture disattivati" });
       const mode = body.mode === "overdue" ? "overdue" : "upcoming";
       const ids = Array.isArray(body.employee_ids) ? body.employee_ids.map(String) : undefined;
       return json(await handleInvoiceReminder(db, mode, adminId ? ids : undefined));
     }
+    if (body.event === "broadcast" && adminId) return json(await handleBroadcast(db, adminId, body));
     if (body.event === "test" && adminId) {
       const { data: p } = await db.from("profiles").select("*").eq("id", String(body.employee_id || adminId)).single();
       if (!p) return json({ error: "Utente non trovato" }, 404);
@@ -276,7 +298,7 @@ Deno.serve(async (req) => {
         "Email di prova – Marathonbet Leave Control",
         layout("Email di prova", (p.full_name || "").split(" ")[0], [
           "questa è un'email di prova del portale HR: le notifiche funzionano correttamente.",
-          "Riceverai email quando invii una richiesta, quando viene approvata, negata o modificata, e un promemoria per la fattura mensile.",
+          "Riceverai un'email quando una tua richiesta viene approvata, non approvata o modificata dall'HR.",
         ]));
       return json(res, (res as { status: string }).status === "error" ? 500 : 200);
     }
