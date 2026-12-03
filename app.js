@@ -4443,8 +4443,8 @@ async function sendMailing() {
       : `Email inviata a ${ok.length} ${ok.length === 1 ? "persona" : "persone"}.`, ko.length ? "error" : "success");
     if (!ko.length) { mailEl("mailSubject").value = ""; mailEl("mailBody").value = ""; }
   } catch (e) {
-    const msg = /RESEND_API_KEY|MAIL_FROM/.test(e.message)
-      ? "il servizio email non è ancora configurato (mancano RESEND_API_KEY e MAIL_FROM nei Secrets della Edge Function). Intanto puoi usare «Apri in Outlook»."
+    const msg = /non configurato|RESEND_API_KEY|MAIL_FROM|GMAIL_/.test(e.message)
+      ? "il servizio email non è ancora configurato nei Secrets della Edge Function (GMAIL_USER e GMAIL_APP_PASSWORD). Intanto puoi usare «Apri in Outlook»."
       : e.message;
     setStatus(status, `Email non inviata: ${msg}`, "error");
   } finally {
