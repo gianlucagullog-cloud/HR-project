@@ -3153,7 +3153,7 @@ async function loadDirectoryData() {
     supabaseClient.from("payslip_validations").select("employee_id, month, amount, sent_at").eq("month", start),
     supabaseClient.from("payslip_items").select("employee_id, month, kind, description, days, amount").eq("month", start),
     // Fatturato: tutte le fatture validate dei mesi chiusi (prima del mese corrente)
-    supabaseClient.from("payslip_validations").select("employee_id, month, amount").lt("month", start)
+    supabaseClient.from("payslip_validations").select("employee_id, month, amount, daily_rate, worked_days").lt("month", start)
   ]);
   state.dir = {
     ym,
@@ -3182,12 +3182,37 @@ function dirRevenue(employeeId, ym, dir, n, mode = "m") {
     list = list.filter((h) => h.month >= from);
   }
   const months = list.map((h) => h.month.slice(0, 7)).sort();
+  const real = list.reduce((sum, h) => sum + Number(h.amount || 0), 0);
+  // Con simulazione aperta o scenario attivo: fatture ricalcolate con il giornaliero simulato
+  const simDaily = dirRevenueSimDaily(employeeId);
+  const amount = simDaily == null ? real : list.reduce((sum, h) => sum + simulatedInvoiceAmount(h, simDaily, employeeId), 0);
   return {
-    amount: list.reduce((sum, h) => sum + Number(h.amount || 0), 0),
+    amount,
+    real,
+    simulated: simDaily != null && Math.abs(amount - real) >= 0.005,
     count: list.length,
     first: months[0] || null,
     last: months[months.length - 1] || null
   };
+}
+
+// Giornaliero simulato da usare per il fatturato (null = dati reali)
+function dirRevenueSimDaily(id) {
+  if (!(typeof dirSimOn === "function" && dirSimOn()) && !(typeof scenarioHas === "function" && scenarioHas(id))) return null;
+  const v = dirSimValues(id);
+  return Math.abs(v.daily - v.cur.daily) < 0.005 ? null : v.daily;
+}
+
+// Fattura passata "come se" il giornaliero fosse stato quello simulato:
+// importo reale + giorni lavorati × (giornaliero simulato − giornaliero fatturato).
+// Bonus, rimborsi e altre voci restano invariati.
+function simulatedInvoiceAmount(h, simDaily, employeeId) {
+  const amount = Number(h.amount) || 0;
+  const rate = Number(h.daily_rate) || 0;
+  const days = Number(h.worked_days) || 0;
+  if (rate > 0 && days > 0) return Math.round((amount + days * (simDaily - rate)) * 100) / 100;
+  const realDaily = getRealPay(employeeId).dailyRate;
+  return realDaily ? Math.round(amount * (simDaily / realDaily) * 100) / 100 : amount;
 }
 
 function initials(name) {
@@ -3325,11 +3350,12 @@ function renderDirectory() {
         <td class="num" data-col="invoice">${r.noInv ? `<span class="muted">-</span>` : `${fmtEur(r.amount)}<span class="dir-sub">${v ? "validato" : (r.ps.totalEdited || r.ps.daysEdited)
           ? `modificato a mano · calcolato ${fmtEur(r.ps.computedTotal)}` : "simulato"}</span>${anomalyNote(r)}`}</td>
         <td data-col="status">${noInvBadge || status}</td>
-        <td class="num" data-col="revenue">${(() => {
+        <td class="num" data-col="revenue" data-rev="${employee.id}">${(() => {
           const rev = dirRevenue(employee.id, ym, dir, revN, revMode);
           if (!rev.count) return `<span class="muted">-</span>`;
           const span = rev.first === rev.last ? shortYm(rev.first) : `${shortYm(rev.first)} – ${shortYm(rev.last)}`;
-          return `${fmtEur(rev.amount)}<span class="dir-sub">${rev.count} ${rev.count === 1 ? "fattura" : "fatture"} · ${span}</span>`;
+          return `${rev.simulated ? `<span class="sim-rev" title="Ricalcolato con il giornaliero simulato">${fmtEur(rev.amount)}</span>` : fmtEur(rev.amount)}<span class="dir-sub">${rev.count} ${rev.count === 1 ? "fattura" : "fatture"} · ${span}</span>${rev.simulated
+            ? `<span class="dir-sub">reale ${fmtEur(rev.real)} · ${dirSimDiffHtml(rev.real, rev.amount)}</span>` : ""}`;
         })()}</td>
         ${dirSimCells(employee.id)}
         <td class="dir-hide-cell">
@@ -3343,7 +3369,7 @@ function renderDirectory() {
 }
 
 // ---- Elenco dipendenti: colonne e persone nascoste (preferenze per admin, salvate nel browser) ----
-const DIR_COLS = ["role", "pay", "leave", "invoice", "status", "revenue"];
+const DIR_COLS = ["role", "pay", "leave", "invoice", "status", "revenue", "simcur", "simann", "simday", "simdiff"];
 const DIR_REV_PERIODS = ["m12", "m6", "m3", "m1", "f12", "f6", "f3", "f1"];
 
 function shortYm(ym) {
@@ -4718,10 +4744,10 @@ function dirSimCells(id) {
   if (!dirSimOn()) return "";
   const v = dirSimValues(id);
   return `
-        <td class="num sim-col">${v.cur.annual ? fmtEur(v.cur.annual) : "-"}<span class="dir-sub">${v.cur.daily ? `${fmtEur(v.cur.daily)} al giorno` : ""}</span></td>
-        <td class="num sim-col sim-cell"><input type="number" min="0" step="100" class="sim-input" data-sim-annual="${id}" value="${v.annual || ""}" /></td>
-        <td class="num sim-col sim-cell"><input type="number" min="0" step="0.01" class="sim-input" data-sim-daily="${id}" value="${v.daily ? round2(v.daily) : ""}" /></td>
-        <td class="num sim-col" data-sim-diff="${id}">${dirSimDiffHtml(v.cur.annual, v.annual)}</td>`;
+        <td class="num sim-col" data-col="simcur">${v.cur.annual ? fmtEur(v.cur.annual) : "-"}<span class="dir-sub">${v.cur.daily ? `${fmtEur(v.cur.daily)} al giorno` : ""}</span></td>
+        <td class="num sim-col sim-cell" data-col="simann"><input type="number" min="0" step="100" class="sim-input" data-sim-annual="${id}" value="${v.annual || ""}" /></td>
+        <td class="num sim-col sim-cell" data-col="simday"><input type="number" min="0" step="0.01" class="sim-input" data-sim-daily="${id}" value="${v.daily ? round2(v.daily) : ""}" /></td>
+        <td class="num sim-col" data-col="simdiff" data-sim-diff="${id}">${dirSimDiffHtml(v.cur.annual, v.annual)}</td>`;
 }
 
 function renderDirSimSummary() {
@@ -4757,7 +4783,20 @@ function updateDirSimRow(id, source) {
   if (source !== "annual") row.querySelector(`[data-sim-annual="${id}"]`).value = v.annual || "";
   if (source !== "daily") row.querySelector(`[data-sim-daily="${id}"]`).value = v.daily ? round2(v.daily) : "";
   row.querySelector(`[data-sim-diff="${id}"]`).innerHTML = dirSimDiffHtml(v.cur.annual, v.annual);
+  const revCell = row.querySelector(`[data-rev="${id}"]`);
+  if (revCell) revCell.innerHTML = dirRevenueCellHtml(id);
   renderDirSimSummary();
+}
+
+function dirRevenueCellHtml(id) {
+  const ym = state.dir?.ym || currentYm();
+  const dir = state.dir && state.dir.ym === ym ? state.dir : null;
+  const per = dirPrefs().revPeriod;
+  const rev = dirRevenue(id, ym, dir, Number(per.slice(1)), per[0]);
+  if (!rev.count) return `<span class="muted">-</span>`;
+  const span = rev.first === rev.last ? shortYm(rev.first) : `${shortYm(rev.first)} – ${shortYm(rev.last)}`;
+  return `${rev.simulated ? `<span class="sim-rev" title="Ricalcolato con il giornaliero simulato">${fmtEur(rev.amount)}</span>` : fmtEur(rev.amount)}<span class="dir-sub">${rev.count} ${rev.count === 1 ? "fattura" : "fatture"} · ${span}</span>${rev.simulated
+    ? `<span class="dir-sub">reale ${fmtEur(rev.real)} · ${dirSimDiffHtml(rev.real, rev.amount)}</span>` : ""}`;
 }
 
 function wireDirSimulation() {
