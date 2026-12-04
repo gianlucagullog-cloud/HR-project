@@ -418,13 +418,21 @@
                     <label class="checkbox-line"><input type="checkbox" data-dir-col="revenue" checked /> <span>Fatturato</span></label>
                   </div>
                 </details>
-                <label class="dir-rev-period" title="Periodo della colonna Fatturato (mesi chiusi, fatture validate)">
+                <label class="dir-rev-period" title="Periodo della colonna Fatturato: ultimi mesi chiusi oppure ultime fatture validate">
                   <span>Fatturato</span>
                   <select id="dirRevMonths">
-                    <option value="12">ultimi 12 mesi</option>
-                    <option value="6">ultimi 6 mesi</option>
-                    <option value="3">ultimi 3 mesi</option>
-                    <option value="1">ultimo mese</option>
+                    <optgroup label="Per mesi">
+                      <option value="m12">ultimi 12 mesi</option>
+                      <option value="m6">ultimi 6 mesi</option>
+                      <option value="m3">ultimi 3 mesi</option>
+                      <option value="m1">ultimo mese</option>
+                    </optgroup>
+                    <optgroup label="Per fatture">
+                      <option value="f12">ultime 12 fatture</option>
+                      <option value="f6">ultime 6 fatture</option>
+                      <option value="f3">ultime 3 fatture</option>
+                      <option value="f1">ultima fattura</option>
+                    </optgroup>
                   </select>
                 </label>
                 <label class="checkbox-line dir-show-hidden hidden" id="dirShowHiddenWrap">
@@ -521,6 +529,43 @@
                     <input type="number" id="empSalary" min="0" step="0.01" readonly tabindex="-1" />
                     <small class="metric-detail" id="empRateHint">Calcolato: daily rate × 228 giorni</small>
                   </label>
+                  <div class="full-width sim-wrap">
+                    <button type="button" class="ghost-button" id="simToggle">Simula compenso</button>
+                    <div class="sim-box hidden" id="simBox">
+                      <p class="muted sim-intro">Prova un fatturato annuo o un giornaliero diverso: l'altro valore si aggiorna da solo (annuo = giornaliero × 228). Non viene salvato nulla finché non premi «Applica» e poi «Salva scheda».</p>
+                      <div class="sim-inputs">
+                        <label>
+                          <span>Fatturato annuo simulato (€)</span>
+                          <input type="number" id="simAnnual" min="0" step="100" />
+                        </label>
+                        <label>
+                          <span>Giornaliero simulato (€)</span>
+                          <input type="number" id="simDaily" min="0" step="0.01" />
+                        </label>
+                        <div class="sim-quick">
+                          <span class="muted">Variazione rapida</span>
+                          <div>
+                            <button type="button" class="chip-button" data-sim-pct="-10">−10%</button>
+                            <button type="button" class="chip-button" data-sim-pct="-5">−5%</button>
+                            <button type="button" class="chip-button" data-sim-pct="5">+5%</button>
+                            <button type="button" class="chip-button" data-sim-pct="10">+10%</button>
+                            <button type="button" class="chip-button" data-sim-pct="20">+20%</button>
+                          </div>
+                        </div>
+                      </div>
+                      <div class="table-wrap">
+                        <table class="sim-table">
+                          <thead><tr><th></th><th class="num">Attuale</th><th class="num">Simulato</th><th class="num">Differenza</th></tr></thead>
+                          <tbody id="simBody"></tbody>
+                        </table>
+                      </div>
+                      <div class="sim-actions">
+                        <p class="status-message" id="simStatus"></p>
+                        <button type="button" class="ghost-button" id="simReset">Ripristina</button>
+                        <button type="button" class="primary-button" id="simApply">Applica alla scheda</button>
+                      </div>
+                    </div>
+                  </div>
                   <label>
                     <span>Quota ferie annua (gg)</span>
                     <input type="number" id="empQuota" min="0" max="365" />
