@@ -2496,6 +2496,7 @@ function bindEmployeeSheetEvents() {
   refs.empRate.addEventListener("input", syncSalaryField);
   refs.empSalary.addEventListener("input", syncSalaryField);
   refs.empPayType.addEventListener("change", syncSalaryField);
+  wireCompSimulation();
   refs.empIban.addEventListener("input", syncIbanHint);
   refs.empIban.addEventListener("blur", () => { refs.empIban.value = formatIban(refs.empIban.value); });
 
@@ -3140,12 +3141,11 @@ async function loadDirectoryData() {
   if (!supabaseClient || state.profile?.role !== "admin") return;
   const ym = currentYm();
   const { start } = monthBounds(ym);
-  const histStart = monthBounds(ymShift(ym, -12)).start;
   const [valRes, itemsRes, histRes] = await Promise.all([
     supabaseClient.from("payslip_validations").select("employee_id, month, amount, sent_at").eq("month", start),
     supabaseClient.from("payslip_items").select("employee_id, month, kind, description, days, amount").eq("month", start),
-    // Fatturato: fatture validate dei 12 mesi chiusi prima del mese corrente
-    supabaseClient.from("payslip_validations").select("employee_id, month, amount").gte("month", histStart).lt("month", start)
+    // Fatturato: tutte le fatture validate dei mesi chiusi (prima del mese corrente)
+    supabaseClient.from("payslip_validations").select("employee_id, month, amount").lt("month", start)
   ]);
   state.dir = {
     ym,
@@ -3162,12 +3162,24 @@ function ymShift(ym, delta) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
 }
 
-// Fatturato validato di un dipendente negli ultimi N mesi chiusi (mese corrente escluso)
-function dirRevenue(employeeId, ym, dir, months) {
-  const from = monthBounds(ymShift(ym, -months)).start;
+// Fatturato validato di un dipendente (mese corrente escluso):
+// mode "m" = ultimi N mesi chiusi, mode "f" = ultime N fatture validate
+function dirRevenue(employeeId, ym, dir, n, mode = "m") {
   const to = monthBounds(ym).start;
-  const list = (dir?.history || []).filter((h) => h.employee_id === employeeId && h.month >= from && h.month < to);
-  return { amount: list.reduce((sum, h) => sum + Number(h.amount || 0), 0), count: list.length };
+  let list = (dir?.history || []).filter((h) => h.employee_id === employeeId && h.month < to);
+  if (mode === "f") {
+    list = list.slice().sort((a, b) => b.month.localeCompare(a.month)).slice(0, n);
+  } else {
+    const from = monthBounds(ymShift(ym, -n)).start;
+    list = list.filter((h) => h.month >= from);
+  }
+  const months = list.map((h) => h.month.slice(0, 7)).sort();
+  return {
+    amount: list.reduce((sum, h) => sum + Number(h.amount || 0), 0),
+    count: list.length,
+    first: months[0] || null,
+    last: months[months.length - 1] || null
+  };
 }
 
 function initials(name) {
@@ -3230,13 +3242,18 @@ function renderDirectory() {
   const shown = matching.filter((r) => showHidden || !hiddenSet.has(r.employee.id));
   const hiddenCount = rows.filter((r) => hiddenSet.has(r.employee.id)).length;
   applyDirColumns(prefs);
-  const revMonths = prefs.revMonths;
-  const revFrom = ymShift(ym, -revMonths);
+  const revMode = prefs.revPeriod[0];
+  const revN = Number(prefs.revPeriod.slice(1));
+  const revFrom = ymShift(ym, -revN);
   const revTo = ymShift(ym, -1);
-  if (el("dirRevMonths")) el("dirRevMonths").value = String(revMonths);
+  if (el("dirRevMonths")) el("dirRevMonths").value = prefs.revPeriod;
   if (el("dirRevHead")) {
-    el("dirRevHead").textContent = revMonths === 1 ? "Fatturato ultimo mese" : `Fatturato ${revMonths} mesi`;
-    el("dirRevHead").title = revMonths === 1 ? monthName(revTo) : `${monthName(revFrom)} – ${monthName(revTo)} (fatture validate)`;
+    el("dirRevHead").textContent = revMode === "f"
+      ? (revN === 1 ? "Ultima fattura" : `Ultime ${revN} fatture`)
+      : (revN === 1 ? "Fatturato ultimo mese" : `Fatturato ${revN} mesi`);
+    el("dirRevHead").title = revMode === "f"
+      ? `Somma delle ultime ${revN} fatture validate di ciascuno (mese corrente escluso)`
+      : (revN === 1 ? monthName(revTo) : `${monthName(revFrom)} – ${monthName(revTo)} (fatture validate)`);
   }
   el("dirShowHiddenWrap")?.classList.toggle("hidden", !hiddenCount);
   if (el("dirShowHiddenLabel")) el("dirShowHiddenLabel").textContent = `Mostra nascosti (${hiddenCount})`;
@@ -3293,10 +3310,10 @@ function renderDirectory() {
           ? `modificato a mano · calcolato ${fmtEur(r.ps.computedTotal)}` : "simulato"}</span>${anomalyNote(r)}`}</td>
         <td data-col="status">${noInvBadge || status}</td>
         <td class="num" data-col="revenue">${(() => {
-          const rev = dirRevenue(employee.id, ym, dir, revMonths);
-          return rev.count
-            ? `${fmtEur(rev.amount)}<span class="dir-sub">${rev.count} ${rev.count === 1 ? "fattura" : "fatture"}</span>`
-            : `<span class="muted">-</span>`;
+          const rev = dirRevenue(employee.id, ym, dir, revN, revMode);
+          if (!rev.count) return `<span class="muted">-</span>`;
+          const span = rev.first === rev.last ? shortYm(rev.first) : `${shortYm(rev.first)} – ${shortYm(rev.last)}`;
+          return `${fmtEur(rev.amount)}<span class="dir-sub">${rev.count} ${rev.count === 1 ? "fattura" : "fatture"} · ${span}</span>`;
         })()}</td>
         <td class="dir-hide-cell">
           <button type="button" class="dir-hide-btn" data-dir-toggle="${employee.id}"
@@ -3309,7 +3326,13 @@ function renderDirectory() {
 
 // ---- Elenco dipendenti: colonne e persone nascoste (preferenze per admin, salvate nel browser) ----
 const DIR_COLS = ["role", "pay", "leave", "invoice", "status", "revenue"];
-const DIR_REV_MONTHS = [1, 3, 6, 12];
+const DIR_REV_PERIODS = ["m12", "m6", "m3", "m1", "f12", "f6", "f3", "f1"];
+
+function shortYm(ym) {
+  if (!ym) return "";
+  const [y, m] = ym.split("-").map(Number);
+  return new Intl.DateTimeFormat("it-IT", { month: "short", year: "2-digit" }).format(new Date(y, m - 1, 1));
+}
 
 function dirPrefsKey() {
   return `hr.dirPrefs.${state.profile?.id || "anon"}`;
@@ -3321,10 +3344,12 @@ function dirPrefs() {
     return {
       hiddenCols: Array.isArray(p.hiddenCols) ? p.hiddenCols.filter((c) => DIR_COLS.includes(c)) : [],
       hiddenEmps: Array.isArray(p.hiddenEmps) ? p.hiddenEmps.map(String) : [],
-      revMonths: DIR_REV_MONTHS.includes(Number(p.revMonths)) ? Number(p.revMonths) : 12
+      // revMonths: vecchia preferenza (solo mesi), convertita nel nuovo formato
+      revPeriod: DIR_REV_PERIODS.includes(p.revPeriod) ? p.revPeriod
+        : (DIR_REV_PERIODS.includes(`m${p.revMonths}`) ? `m${p.revMonths}` : "m12")
     };
   } catch (_) {
-    return { hiddenCols: [], hiddenEmps: [], revMonths: 12 };
+    return { hiddenCols: [], hiddenEmps: [], revPeriod: "m12" };
   }
 }
 
@@ -3350,7 +3375,8 @@ function wireDirectoryPrefs() {
   el("dirShowHidden")?.addEventListener("change", renderDirectory);
   el("dirRevMonths")?.addEventListener("change", (e) => {
     const p = dirPrefs();
-    p.revMonths = Number(e.target.value);
+    p.revPeriod = e.target.value;
+    delete p.revMonths;
     saveDirPrefs(p);
     renderDirectory();
   });
@@ -3415,6 +3441,7 @@ function renderEmployeeSheet() {
     refs.empRate.value = pay.payType === "daily" ? (pay.dailyRate || "") : "";
     refs.empSalary.value = pay.payType === "fixed" ? (pay.annualSalary || "") : "";
     syncSalaryField();
+    resetCompSimulation();
     refs.empQuota.value = employee.annualQuota ?? DEFAULT_QUOTA;
     refs.empNotes.value = pay.notes;
     if (refs.empModInvoicing) refs.empModInvoicing.checked = employee.invoicingEnabled !== false;
@@ -4621,4 +4648,92 @@ async function loadMailHistory() {
 
 function getEmployeeByEmail(email) {
   return state.allUsers.find((u) => (u.email || "").toLowerCase() === String(email || "").toLowerCase());
+}
+
+
+// =====================================================================
+// SIMULA COMPENSO (scheda dipendente): fatturato annuo ↔ giornaliero
+// annuo = giornaliero × 228 (ANNUAL_PAID_DAYS). Nulla viene salvato finché
+// l'admin non preme "Applica alla scheda" e poi "Salva scheda".
+// =====================================================================
+function simCurrent() {
+  const emp = getEmployeeById(state.selectedEmployeeId);
+  if (!emp) return { daily: 0, annual: 0, fixed: false };
+  const pay = getPay(emp.id);
+  const fixed = pay.payType === "fixed";
+  const annual = fixed ? Number(pay.annualSalary) || 0 : annualFromRate(pay.dailyRate);
+  const daily = fixed ? (annual ? annual / ANNUAL_PAID_DAYS : 0) : Number(pay.dailyRate) || 0;
+  return { daily, annual, fixed };
+}
+
+function round2(n) { return Math.round(n * 100) / 100; }
+
+function renderCompSimulation() {
+  const body = el("simBody");
+  if (!body) return;
+  const cur = simCurrent();
+  const daily = Number(el("simDaily").value) || 0;
+  const annual = Number(el("simAnnual").value) || 0;
+  const diff = (a, b) => {
+    const d = b - a;
+    if (!a && !b) return "-";
+    const pct = a ? ` (${d >= 0 ? "+" : ""}${(d / a * 100).toFixed(1).replace(".", ",")}%)` : "";
+    return `<span class="${d > 0 ? "sim-up" : d < 0 ? "sim-down" : ""}">${d > 0 ? "+" : ""}${fmtEur(d)}${pct}</span>`;
+  };
+  const rows = [
+    ["Giornaliero", cur.daily, daily],
+    [`Fatturato annuo (× ${ANNUAL_PAID_DAYS} gg)`, cur.annual, annual],
+    ["Media mensile (annuo ÷ 12)", cur.annual / 12, annual / 12],
+    ["Mese tipo da 21 giorni", cur.daily * 21, daily * 21]
+  ];
+  body.innerHTML = rows.map(([label, a, b]) => `
+    <tr><td>${label}</td><td class="num">${a ? fmtEur(a) : "-"}</td><td class="num"><strong>${b ? fmtEur(b) : "-"}</strong></td><td class="num">${diff(a, b)}</td></tr>`).join("");
+}
+
+function resetCompSimulation() {
+  if (!el("simAnnual")) return;
+  const cur = simCurrent();
+  el("simAnnual").value = cur.annual ? round2(cur.annual) : "";
+  el("simDaily").value = cur.daily ? round2(cur.daily) : "";
+  setStatus(el("simStatus"), "");
+  renderCompSimulation();
+}
+
+function wireCompSimulation() {
+  if (!el("simToggle")) return;
+  el("simToggle").addEventListener("click", () => {
+    const box = el("simBox");
+    const opening = box.classList.contains("hidden");
+    box.classList.toggle("hidden", !opening);
+    el("simToggle").textContent = opening ? "Chiudi simulazione" : "Simula compenso";
+    if (opening) resetCompSimulation();
+  });
+  el("simAnnual").addEventListener("input", () => {
+    const a = Number(el("simAnnual").value) || 0;
+    el("simDaily").value = a ? round2(a / ANNUAL_PAID_DAYS) : "";
+    renderCompSimulation();
+  });
+  el("simDaily").addEventListener("input", () => {
+    const d = Number(el("simDaily").value) || 0;
+    el("simAnnual").value = d ? round2(d * ANNUAL_PAID_DAYS) : "";
+    renderCompSimulation();
+  });
+  document.querySelectorAll("[data-sim-pct]").forEach((b) => b.addEventListener("click", () => {
+    const base = simCurrent();
+    const f = 1 + Number(b.dataset.simPct) / 100;
+    const d = round2(base.daily * f);
+    el("simDaily").value = d || "";
+    el("simAnnual").value = d ? round2(d * ANNUAL_PAID_DAYS) : "";
+    renderCompSimulation();
+  }));
+  el("simReset").addEventListener("click", resetCompSimulation);
+  el("simApply").addEventListener("click", () => {
+    const d = Number(el("simDaily").value) || 0;
+    const a = Number(el("simAnnual").value) || 0;
+    if (!d || !a) return setStatus(el("simStatus"), "Inserisci un fatturato annuo o un giornaliero.", "error");
+    if (refs.empPayType.value === "fixed") refs.empSalary.value = a.toFixed(2);
+    else refs.empRate.value = d.toFixed(2);
+    syncSalaryField();
+    setStatus(el("simStatus"), "Valori copiati nei dati contrattuali: premi «Salva scheda» per confermarli.", "success");
+  });
 }
