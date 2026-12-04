@@ -984,3 +984,29 @@ body.no-expenses .module-expenses { display: none !important; }
 .mail-person span { display: flex; flex-direction: column; line-height: 1.3; }
 .mail-person small { font-size: 0.76rem; }
 .mail-recipients { margin: 0; font-size: 0.88rem; }
+
+/* Elenco dipendenti: colonne e persone nascoste */
+.dir-cols { position: relative; }
+.dir-cols > summary { list-style: none; cursor: pointer; }
+.dir-cols > summary::-webkit-details-marker { display: none; }
+.dir-cols > summary::after { content: " \25BE"; }
+.dir-cols-panel { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; min-width: 220px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow-md);
+  padding: 8px 12px; display: grid; gap: 6px; }
+.dir-show-hidden { white-space: nowrap; }
+.dir-show-hidden.hidden { display: none !important; }
+.dir-toolbar input[type="checkbox"] { flex: none; min-width: 0; width: auto; }
+.dir-table.hide-col-role [data-col="role"],
+.dir-table.hide-col-pay [data-col="pay"],
+.dir-table.hide-col-leave [data-col="leave"],
+.dir-table.hide-col-invoice [data-col="invoice"],
+.dir-table.hide-col-status [data-col="status"],
+.dir-table.hide-col-revenue [data-col="revenue"] { display: none; }
+.dir-rev-period { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-size: 0.85rem; color: var(--muted); }
+.dir-toolbar .dir-rev-period select { min-width: 0; }
+.dir-hide-cell { width: 1%; text-align: right; }
+.dir-hide-btn { border: 1px solid var(--line); background: transparent; color: var(--muted); border-radius: 8px;
+  padding: 4px 10px; font-size: 0.78rem; cursor: pointer; white-space: nowrap; }
+.dir-hide-btn:hover { color: var(--ink); border-color: var(--line-strong); }
+.dir-table tbody tr.dir-row-hidden td:not(.dir-hide-cell) { opacity: 0.45; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
