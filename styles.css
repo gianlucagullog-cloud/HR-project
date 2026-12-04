@@ -1001,7 +1001,13 @@ body.no-expenses .module-expenses { display: none !important; }
 .dir-table.hide-col-leave [data-col="leave"],
 .dir-table.hide-col-invoice [data-col="invoice"],
 .dir-table.hide-col-status [data-col="status"],
-.dir-table.hide-col-revenue [data-col="revenue"] { display: none; }
+.dir-table.hide-col-revenue [data-col="revenue"],
+.dir-table.hide-col-simcur [data-col="simcur"],
+.dir-table.hide-col-simann [data-col="simann"],
+.dir-table.hide-col-simday [data-col="simday"],
+.dir-table.hide-col-simdiff [data-col="simdiff"] { display: none; }
+.dir-cols-group { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin-top: 4px; padding-top: 6px; border-top: 1px solid var(--line); }
+.sim-rev { font-weight: 700; color: var(--warning); }
 .dir-rev-period { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-size: 0.85rem; color: var(--muted); }
 .dir-toolbar .dir-rev-period select { min-width: 0; }
 .dir-hide-cell { width: 1%; text-align: right; }
