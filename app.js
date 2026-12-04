@@ -901,7 +901,6 @@ async function cancelMyValidation(btn) {
 }
 
 async function generateMyInvoice(btn) {
-  if (scenarioActive()) return setStatus(refs.myInvStatus, "Scenario simulato attivo: premi «Ripristina dati reali» prima di generare una fattura.", "error");
   const { me, pay, ym, v } = mySimData();
   if (!(Number(v.amount) > 0)) return;
   btn.disabled = true;
@@ -1206,7 +1205,6 @@ function syncViewUI() {
 // =====================================================================
 
 function render() {
-  renderScenarioBanner();
   renderMetrics();
   renderAlerts();
   renderPendingLists();
@@ -2459,10 +2457,9 @@ function bindEmployeeSheetEvents() {
     if (row) openEmployee(row.dataset.emp);
   };
   wireDirectoryPrefs();
-  wireDirSimulation();
   refs.dirBody.addEventListener("click", (e) => openFromRow(e.target));
   refs.dirBody.addEventListener("keydown", (e) => {
-    if (e.target.closest("[data-dir-toggle], .sim-cell")) return;
+    if (e.target.closest("[data-dir-toggle]")) return;
     if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openFromRow(e.target); }
   });
 
@@ -2635,12 +2632,7 @@ function payTableError(error) {
   return msg;
 }
 
-// Compenso usato dal portale: quello reale, oppure quello dello scenario simulato se attivo
 function getPay(employeeId) {
-  return scenarioApply(employeeId, getRealPay(employeeId));
-}
-
-function getRealPay(employeeId) {
   const r = state.payData[employeeId] || {};
   return {
     jobTitle: r.job_title || "",
@@ -2913,7 +2905,6 @@ async function saveDraft(employeeId, ym) {
 // Tariffa in vigore nel mese: ultima voce dello storico con decorrenza <= inizio mese.
 // Senza storico (o prima della prima voce) vale la tariffa attuale della scheda.
 function payAt(employeeId, pay, ym) {
-  if (scenarioHas(employeeId) && ym >= currentYm()) return pay; // scenario: vale dal mese corrente
   const hist = state.rateHistory[employeeId];
   if (!hist?.length) return pay;
   const monthStart = `${ym}-01`;
@@ -3153,7 +3144,7 @@ async function loadDirectoryData() {
     supabaseClient.from("payslip_validations").select("employee_id, month, amount, sent_at").eq("month", start),
     supabaseClient.from("payslip_items").select("employee_id, month, kind, description, days, amount").eq("month", start),
     // Fatturato: tutte le fatture validate dei mesi chiusi (prima del mese corrente)
-    supabaseClient.from("payslip_validations").select("employee_id, month, amount, daily_rate, worked_days").lt("month", start)
+    supabaseClient.from("payslip_validations").select("employee_id, month, amount").lt("month", start)
   ]);
   state.dir = {
     ym,
@@ -3182,37 +3173,12 @@ function dirRevenue(employeeId, ym, dir, n, mode = "m") {
     list = list.filter((h) => h.month >= from);
   }
   const months = list.map((h) => h.month.slice(0, 7)).sort();
-  const real = list.reduce((sum, h) => sum + Number(h.amount || 0), 0);
-  // Con simulazione aperta o scenario attivo: fatture ricalcolate con il giornaliero simulato
-  const simDaily = dirRevenueSimDaily(employeeId);
-  const amount = simDaily == null ? real : list.reduce((sum, h) => sum + simulatedInvoiceAmount(h, simDaily, employeeId), 0);
   return {
-    amount,
-    real,
-    simulated: simDaily != null && Math.abs(amount - real) >= 0.005,
+    amount: list.reduce((sum, h) => sum + Number(h.amount || 0), 0),
     count: list.length,
     first: months[0] || null,
     last: months[months.length - 1] || null
   };
-}
-
-// Giornaliero simulato da usare per il fatturato (null = dati reali)
-function dirRevenueSimDaily(id) {
-  if (!(typeof dirSimOn === "function" && dirSimOn()) && !(typeof scenarioHas === "function" && scenarioHas(id))) return null;
-  const v = dirSimValues(id);
-  return Math.abs(v.daily - v.cur.daily) < 0.005 ? null : v.daily;
-}
-
-// Fattura passata "come se" il giornaliero fosse stato quello simulato:
-// importo reale + giorni lavorati × (giornaliero simulato − giornaliero fatturato).
-// Bonus, rimborsi e altre voci restano invariati.
-function simulatedInvoiceAmount(h, simDaily, employeeId) {
-  const amount = Number(h.amount) || 0;
-  const rate = Number(h.daily_rate) || 0;
-  const days = Number(h.worked_days) || 0;
-  if (rate > 0 && days > 0) return Math.round((amount + days * (simDaily - rate)) * 100) / 100;
-  const realDaily = getRealPay(employeeId).dailyRate;
-  return realDaily ? Math.round(amount * (simDaily / realDaily) * 100) / 100 : amount;
 }
 
 function initials(name) {
@@ -3310,14 +3276,6 @@ function renderDirectory() {
       <span class="metric-detail">${sub}</span>
     </article>`).join("");
 
-  state.dirShownIds = shown.map((r) => r.employee.id);
-  el("dirSimRestore")?.classList.toggle("hidden", !scenarioActive());
-  el("dirTable")?.classList.toggle("sim-on", dirSimOn());
-  el("dirSimPanel")?.classList.toggle("hidden", !dirSimOn());
-  if (el("dirSimToggle")) {
-    el("dirSimToggle").textContent = dirSimOn() ? "Chiudi simulazione" : "Simula compensi";
-    el("dirSimToggle").setAttribute("aria-pressed", String(dirSimOn()));
-  }
   refs.dirMonthHead.textContent = `Fattura ${monthLabel.toLowerCase()}`;
   refs.dirCount.textContent = (shown.length === rows.length ? `${rows.length} dipendenti` : `${shown.length} di ${rows.length}`)
     + (hiddenCount && !showHidden ? ` · ${hiddenCount} nascost${hiddenCount === 1 ? "o" : "i"}` : "");
@@ -3350,26 +3308,23 @@ function renderDirectory() {
         <td class="num" data-col="invoice">${r.noInv ? `<span class="muted">-</span>` : `${fmtEur(r.amount)}<span class="dir-sub">${v ? "validato" : (r.ps.totalEdited || r.ps.daysEdited)
           ? `modificato a mano · calcolato ${fmtEur(r.ps.computedTotal)}` : "simulato"}</span>${anomalyNote(r)}`}</td>
         <td data-col="status">${noInvBadge || status}</td>
-        <td class="num" data-col="revenue" data-rev="${employee.id}">${(() => {
+        <td class="num" data-col="revenue">${(() => {
           const rev = dirRevenue(employee.id, ym, dir, revN, revMode);
           if (!rev.count) return `<span class="muted">-</span>`;
           const span = rev.first === rev.last ? shortYm(rev.first) : `${shortYm(rev.first)} – ${shortYm(rev.last)}`;
-          return `${rev.simulated ? `<span class="sim-rev" title="Ricalcolato con il giornaliero simulato">${fmtEur(rev.amount)}</span>` : fmtEur(rev.amount)}<span class="dir-sub">${rev.count} ${rev.count === 1 ? "fattura" : "fatture"} · ${span}</span>${rev.simulated
-            ? `<span class="dir-sub">reale ${fmtEur(rev.real)} · ${dirSimDiffHtml(rev.real, rev.amount)}</span>` : ""}`;
+          return `${fmtEur(rev.amount)}<span class="dir-sub">${rev.count} ${rev.count === 1 ? "fattura" : "fatture"} · ${span}</span>`;
         })()}</td>
-        ${dirSimCells(employee.id)}
         <td class="dir-hide-cell">
           <button type="button" class="dir-hide-btn" data-dir-toggle="${employee.id}"
             title="${isHidden ? "Mostra di nuovo in elenco" : "Nascondi dall'elenco"}">${isHidden ? "Mostra" : "Nascondi"}</button>
         </td>
       </tr>`;
-  }).join("") : `<tr><td colspan="12" class="empty-state">${matching.length
+  }).join("") : `<tr><td colspan="8" class="empty-state">${matching.length
     ? `Tutti i dipendenti trovati sono nascosti: spunta «Mostra nascosti».` : "Nessun dipendente corrisponde ai filtri."}</td></tr>`;
-  renderDirSimSummary();
 }
 
 // ---- Elenco dipendenti: colonne e persone nascoste (preferenze per admin, salvate nel browser) ----
-const DIR_COLS = ["role", "pay", "leave", "invoice", "status", "revenue", "simcur", "simann", "simday", "simdiff"];
+const DIR_COLS = ["role", "pay", "leave", "invoice", "status", "revenue"];
 const DIR_REV_PERIODS = ["m12", "m6", "m3", "m1", "f12", "f6", "f3", "f1"];
 
 function shortYm(ym) {
@@ -3390,11 +3345,10 @@ function dirPrefs() {
       hiddenEmps: Array.isArray(p.hiddenEmps) ? p.hiddenEmps.map(String) : [],
       // revMonths: vecchia preferenza (solo mesi), convertita nel nuovo formato
       revPeriod: DIR_REV_PERIODS.includes(p.revPeriod) ? p.revPeriod
-        : (DIR_REV_PERIODS.includes(`m${p.revMonths}`) ? `m${p.revMonths}` : "m12"),
-      simOn: p.simOn === true
+        : (DIR_REV_PERIODS.includes(`m${p.revMonths}`) ? `m${p.revMonths}` : "m12")
     };
   } catch (_) {
-    return { hiddenCols: [], hiddenEmps: [], revPeriod: "m12", simOn: false };
+    return { hiddenCols: [], hiddenEmps: [], revPeriod: "m12" };
   }
 }
 
@@ -3798,7 +3752,6 @@ function renderInvoiceHistory(employee, pay) {
 }
 
 async function validateMonth() {
-  if (scenarioActive()) return setStatus(refs.payStatus, "Scenario simulato attivo: premi «Ripristina dati reali» prima di validare una fattura.", "error");
   const ctx = state.lastPayslip;
   if (!ctx || getValidation(state.payMonth)) return;
   const { employee, ps } = ctx;
@@ -3890,7 +3843,6 @@ async function resetPendingLeave() {
 
 async function saveEmployeeSheet(event) {
   event.preventDefault();
-  if (scenarioActive()) return setStatus(refs.empStatus, "Scenario simulato attivo: premi «Ripristina dati reali» prima di salvare la scheda.", "error");
   const employee = getEmployeeById(state.selectedEmployeeId);
   if (!employee) return;
 
@@ -4340,7 +4292,6 @@ function invoiceMailBody({ employee, pay, v, monthLabel }) {
 
 // Scarica il PDF della fattura del mese selezionato (importo validato se presente, altrimenti simulazione)
 async function generateInvoice() {
-  if (scenarioActive()) return setStatus(refs.payStatus, "Scenario simulato attivo: premi «Ripristina dati reali» prima di generare una fattura.", "error");
   const ctx = state.lastPayslip;
   if (!ctx) return;
   const { employee, pay, ps } = ctx;
@@ -4695,232 +4646,4 @@ async function loadMailHistory() {
 
 function getEmployeeByEmail(email) {
   return state.allUsers.find((u) => (u.email || "").toLowerCase() === String(email || "").toLowerCase());
-}
-
-
-// =====================================================================
-// SIMULA COMPENSI (pagina Dipendenti): per ogni riga un nuovo fatturato
-// annuo o giornaliero (annuo = giornaliero × 228), con totali e differenze.
-// Solo simulazione: non salva nulla. Mostra/nascondi con il pulsante.
-// =====================================================================
-state.dirSim = state.dirSim || {};   // id dipendente -> giornaliero simulato
-
-function round2(n) { return Math.round(n * 100) / 100; }
-
-function dirSimOn() {
-  return dirPrefs().simOn === true;
-}
-
-function setDirSimOn(on) {
-  const p = dirPrefs();
-  p.simOn = on;
-  saveDirPrefs(p);
-  renderDirectory();
-}
-
-function dirCurrentComp(id) {
-  const pay = getRealPay(id);
-  const fixed = pay.payType === "fixed";
-  const annual = fixed ? Number(pay.annualSalary) || 0 : annualFromRate(pay.dailyRate);
-  const daily = fixed ? (annual ? annual / ANNUAL_PAID_DAYS : 0) : Number(pay.dailyRate) || 0;
-  return { daily, annual };
-}
-
-function dirSimValues(id) {
-  const cur = dirCurrentComp(id);
-  const simDaily = state.dirSim[id] ?? scenarioMap()[id];
-  const daily = simDaily == null ? cur.daily : simDaily;
-  return { cur, daily, annual: round2(daily * ANNUAL_PAID_DAYS), changed: simDaily != null };
-}
-
-function dirSimDiffHtml(a, b) {
-  const d = round2(b - a);
-  if (!d) return `<span class="muted">-</span>`;
-  const pct = a ? ` <span class="dir-sub">${d > 0 ? "+" : ""}${(d / a * 100).toFixed(1).replace(".", ",")}%</span>` : "";
-  return `<span class="${d > 0 ? "sim-up" : "sim-down"}">${d > 0 ? "+" : ""}${fmtEur(d)}</span>${pct}`;
-}
-
-function dirSimCells(id) {
-  if (!dirSimOn()) return "";
-  const v = dirSimValues(id);
-  return `
-        <td class="num sim-col" data-col="simcur">${v.cur.annual ? fmtEur(v.cur.annual) : "-"}<span class="dir-sub">${v.cur.daily ? `${fmtEur(v.cur.daily)} al giorno` : ""}</span></td>
-        <td class="num sim-col sim-cell" data-col="simann"><input type="number" min="0" step="100" class="sim-input" data-sim-annual="${id}" value="${v.annual || ""}" /></td>
-        <td class="num sim-col sim-cell" data-col="simday"><input type="number" min="0" step="0.01" class="sim-input" data-sim-daily="${id}" value="${v.daily ? round2(v.daily) : ""}" /></td>
-        <td class="num sim-col" data-col="simdiff" data-sim-diff="${id}">${dirSimDiffHtml(v.cur.annual, v.annual)}</td>`;
-}
-
-function renderDirSimSummary() {
-  const box = el("dirSimSummary");
-  if (!box || !dirSimOn()) return;
-  const ids = state.dirShownIds || [];
-  let cur = 0, sim = 0, changed = 0;
-  ids.forEach((id) => {
-    const v = dirSimValues(id);
-    cur += v.cur.annual;
-    sim += v.annual;
-    if (v.changed) changed += 1;
-  });
-  const diff = round2(sim - cur);
-  box.innerHTML = [
-    ["Annuo attuale", fmtEur(cur), `${ids.length} dipendenti visibili`],
-    ["Annuo simulato", fmtEur(sim), `${changed} modificat${changed === 1 ? "o" : "i"}`],
-    ["Differenza annua", `${diff > 0 ? "+" : ""}${fmtEur(diff)}`, cur ? `${diff >= 0 ? "+" : ""}${(diff / cur * 100).toFixed(1).replace(".", ",")}%` : ""],
-    ["Differenza mensile", `${diff > 0 ? "+" : ""}${fmtEur(diff / 12)}`, "annua ÷ 12"]
-  ].map(([label, value, sub]) => `
-    <article class="metric-card">
-      <span class="metric-label">${label}</span>
-      <strong class="metric-value">${value}</strong>
-      <span class="metric-detail">${sub}</span>
-    </article>`).join("");
-}
-
-// Aggiorna solo la riga toccata (così il campo non perde il focus)
-function updateDirSimRow(id, source) {
-  const row = refs.dirBody.querySelector(`tr[data-emp="${id}"]`);
-  if (!row) return;
-  const v = dirSimValues(id);
-  if (source !== "annual") row.querySelector(`[data-sim-annual="${id}"]`).value = v.annual || "";
-  if (source !== "daily") row.querySelector(`[data-sim-daily="${id}"]`).value = v.daily ? round2(v.daily) : "";
-  row.querySelector(`[data-sim-diff="${id}"]`).innerHTML = dirSimDiffHtml(v.cur.annual, v.annual);
-  const revCell = row.querySelector(`[data-rev="${id}"]`);
-  if (revCell) revCell.innerHTML = dirRevenueCellHtml(id);
-  renderDirSimSummary();
-}
-
-function dirRevenueCellHtml(id) {
-  const ym = state.dir?.ym || currentYm();
-  const dir = state.dir && state.dir.ym === ym ? state.dir : null;
-  const per = dirPrefs().revPeriod;
-  const rev = dirRevenue(id, ym, dir, Number(per.slice(1)), per[0]);
-  if (!rev.count) return `<span class="muted">-</span>`;
-  const span = rev.first === rev.last ? shortYm(rev.first) : `${shortYm(rev.first)} – ${shortYm(rev.last)}`;
-  return `${rev.simulated ? `<span class="sim-rev" title="Ricalcolato con il giornaliero simulato">${fmtEur(rev.amount)}</span>` : fmtEur(rev.amount)}<span class="dir-sub">${rev.count} ${rev.count === 1 ? "fattura" : "fatture"} · ${span}</span>${rev.simulated
-    ? `<span class="dir-sub">reale ${fmtEur(rev.real)} · ${dirSimDiffHtml(rev.real, rev.amount)}</span>` : ""}`;
-}
-
-function wireDirSimulation() {
-  if (!el("dirSimToggle")) return;
-  el("dirSimToggle").addEventListener("click", () => setDirSimOn(!dirSimOn()));
-  el("dirSimHide").addEventListener("click", () => setDirSimOn(false));
-  el("dirSimApplyReal")?.addEventListener("click", applyScenario);
-  el("dirSimRestore")?.addEventListener("click", restoreRealData);
-  el("scenarioRestore")?.addEventListener("click", restoreRealData);
-  el("dirSimReset").addEventListener("click", () => {
-    state.dirSim = {};
-    el("dirSimPct").value = "";
-    renderDirectory();
-  });
-  el("dirSimPctApply").addEventListener("click", () => {
-    const pct = Number(el("dirSimPct").value);
-    if (!pct) return;
-    (state.dirShownIds || []).forEach((id) => {
-      const cur = dirCurrentComp(id);
-      if (cur.daily) state.dirSim[id] = round2(cur.daily * (1 + pct / 100));
-    });
-    renderDirectory();
-  });
-  // I campi nella tabella non aprono la scheda del dipendente
-  refs.dirBody.addEventListener("click", (e) => {
-    if (e.target.closest(".sim-cell")) e.stopImmediatePropagation();
-  }, true);
-  refs.dirBody.addEventListener("input", (e) => {
-    const t = e.target;
-    const id = t.dataset.simAnnual || t.dataset.simDaily;
-    if (!id) return;
-    const val = Number(t.value);
-    if (t.value === "") delete state.dirSim[id];
-    else if (t.dataset.simAnnual) state.dirSim[id] = val / ANNUAL_PAID_DAYS;
-    else state.dirSim[id] = val;
-    updateDirSimRow(id, t.dataset.simAnnual ? "annual" : "daily");
-  });
-}
-
-
-// =====================================================================
-// SCENARIO SIMULATO: i compensi simulati valgono "come reali" in tutto il
-// portale (elenco, schede, fatture del mese, costi) solo in questo browser.
-// Nulla viene scritto nel database: salvataggi, validazioni e generazione
-// fatture sono bloccati finché non si preme "Ripristina dati reali".
-// =====================================================================
-function scenarioKey() {
-  return `hr.scenario.${state.profile?.id || "anon"}`;
-}
-
-function scenarioMap() {
-  if (state.scenarioCache && state.scenarioCache.key === scenarioKey()) return state.scenarioCache.map;
-  let map = {};
-  try { map = JSON.parse(localStorage.getItem(scenarioKey()) || "{}") || {}; } catch (_) { map = {}; }
-  state.scenarioCache = { key: scenarioKey(), map };
-  return map;
-}
-
-function saveScenario(map) {
-  state.scenarioCache = { key: scenarioKey(), map };
-  try {
-    if (Object.keys(map).length) localStorage.setItem(scenarioKey(), JSON.stringify(map));
-    else localStorage.removeItem(scenarioKey());
-  } catch (_) { /* storage non disponibile: lo scenario resta solo per questa sessione */ }
-}
-
-function scenarioHas(id) {
-  return state.profile?.role === "admin" && scenarioMap()[id] != null;
-}
-
-function scenarioActive() {
-  return state.profile?.role === "admin" && Object.keys(scenarioMap()).length > 0;
-}
-
-function scenarioApply(id, pay) {
-  if (!scenarioHas(id)) return pay;
-  const daily = Number(scenarioMap()[id]) || 0;
-  const annual = Math.round(daily * ANNUAL_PAID_DAYS * 100) / 100;
-  return { ...pay, dailyRate: daily, annualSalary: annual, simulated: true };
-}
-
-function refreshAfterScenario() {
-  if (refs.empForm) refs.empForm.dataset.for = ""; // ricarica i valori nel modulo della scheda
-  render();
-  if (state.activeView === "costs" && typeof renderCosts === "function") renderCosts(false);
-}
-
-function applyScenario() {
-  const map = { ...scenarioMap() };
-  Object.entries(state.dirSim).forEach(([id, daily]) => {
-    const real = dirCurrentComp(id).daily;
-    if (daily == null || Math.abs(Number(daily) - real) < 0.005) delete map[id];
-    else map[id] = Math.round(Number(daily) * 100) / 100;
-  });
-  if (!Object.keys(map).length) {
-    return setStatus(el("dirSimStatus"), "Nessun compenso diverso da quello reale da applicare.", "error");
-  }
-  saveScenario(map);
-  state.dirSim = {};
-  refreshAfterScenario();
-  setStatus(el("dirSimStatus"), `Scenario applicato a ${Object.keys(map).length} dipendent${Object.keys(map).length === 1 ? "e" : "i"}: il portale ora usa questi compensi.`, "success");
-}
-
-function restoreRealData() {
-  if (!scenarioActive()) return;
-  if (!confirm("Ripristinare i dati reali? Lo scenario simulato verrà eliminato.")) return;
-  saveScenario({});
-  state.dirSim = {};
-  refreshAfterScenario();
-  setStatus(el("dirSimStatus"), "Dati reali ripristinati.", "success");
-}
-
-function renderScenarioBanner() {
-  const bar = el("scenarioBanner");
-  if (!bar) return;
-  const on = scenarioActive();
-  bar.classList.toggle("hidden", !on);
-  document.body.classList.toggle("scenario-on", on);
-  if (!on) return;
-  const map = scenarioMap();
-  let diff = 0;
-  Object.entries(map).forEach(([id, daily]) => { diff += Number(daily) * ANNUAL_PAID_DAYS - getRealPay(id).annualSalary; });
-  const names = Object.keys(map).map((id) => getEmployeeById(id)?.fullName).filter(Boolean);
-  el("scenarioText").innerHTML = `<strong>Scenario simulato attivo</strong> · ${names.length} compens${names.length === 1 ? "o modificato" : "i modificati"}
-    (${diff >= 0 ? "+" : ""}${fmtEur(diff)} all'anno) · i dati mostrati non sono reali: salvataggio schede, validazione e generazione fatture sono bloccati.`;
-  el("scenarioText").title = names.join(", ");
 }
