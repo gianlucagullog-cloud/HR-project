@@ -28,6 +28,11 @@
       </div>
     </header>
 
+    <div class="scenario-banner hidden" id="scenarioBanner" role="status">
+      <span id="scenarioText"></span>
+      <button type="button" class="primary-button" id="scenarioRestore">Ripristina dati reali</button>
+    </div>
+
     <main class="shell">
 
       <!-- ========== AUTH (login + signup) ========== -->
@@ -451,8 +456,11 @@
                     </label>
                     <button type="button" class="ghost-button" id="dirSimPctApply">Applica %</button>
                     <button type="button" class="ghost-button" id="dirSimReset">Azzera simulazione</button>
+                    <button type="button" class="primary-button" id="dirSimApplyReal" title="Il portale usa questi compensi come se fossero reali (solo in questo browser, senza salvarli)">Applica come reale</button>
+                    <button type="button" class="ghost-button hidden" id="dirSimRestore">Ripristina dati reali</button>
                     <button type="button" class="link-button" id="dirSimHide">Nascondi simulazione</button>
                   </div>
+                  <p class="status-message" id="dirSimStatus"></p>
                 </div>
                 <div class="dir-sim-summary" id="dirSimSummary"></div>
               </div>
