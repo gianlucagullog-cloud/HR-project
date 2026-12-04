@@ -407,18 +407,43 @@
               <div class="dir-toolbar">
                 <input type="search" id="dirSearch" placeholder="Cerca per nome, ruolo o email" />
                 <select id="dirDept"><option value="">Tutti i dipartimenti</option></select>
+                <details class="dir-cols" id="dirColsMenu">
+                  <summary class="ghost-button">Colonne</summary>
+                  <div class="dir-cols-panel">
+                    <label class="checkbox-line"><input type="checkbox" data-dir-col="role" checked /> <span>Ruolo / Dipartimento</span></label>
+                    <label class="checkbox-line"><input type="checkbox" data-dir-col="pay" checked /> <span>Compenso</span></label>
+                    <label class="checkbox-line"><input type="checkbox" data-dir-col="leave" checked /> <span>Ferie residue</span></label>
+                    <label class="checkbox-line"><input type="checkbox" data-dir-col="invoice" checked /> <span>Fattura del mese</span></label>
+                    <label class="checkbox-line"><input type="checkbox" data-dir-col="status" checked /> <span>Stato</span></label>
+                    <label class="checkbox-line"><input type="checkbox" data-dir-col="revenue" checked /> <span>Fatturato</span></label>
+                  </div>
+                </details>
+                <label class="dir-rev-period" title="Periodo della colonna Fatturato (mesi chiusi, fatture validate)">
+                  <span>Fatturato</span>
+                  <select id="dirRevMonths">
+                    <option value="12">ultimi 12 mesi</option>
+                    <option value="6">ultimi 6 mesi</option>
+                    <option value="3">ultimi 3 mesi</option>
+                    <option value="1">ultimo mese</option>
+                  </select>
+                </label>
+                <label class="checkbox-line dir-show-hidden hidden" id="dirShowHiddenWrap">
+                  <input type="checkbox" id="dirShowHidden" /> <span id="dirShowHiddenLabel">Mostra nascosti</span>
+                </label>
                 <span class="muted" id="dirCount"></span>
               </div>
               <div class="table-wrap">
-                <table class="dir-table">
+                <table class="dir-table" id="dirTable">
                   <thead>
                     <tr>
                       <th>Dipendente</th>
-                      <th>Ruolo / Dipartimento</th>
-                      <th class="num">Compenso</th>
-                      <th class="num">Ferie residue</th>
-                      <th class="num" id="dirMonthHead">Fattura del mese</th>
-                      <th>Stato</th>
+                      <th data-col="role">Ruolo / Dipartimento</th>
+                      <th class="num" data-col="pay">Compenso</th>
+                      <th class="num" data-col="leave">Ferie residue</th>
+                      <th class="num" data-col="invoice" id="dirMonthHead">Fattura del mese</th>
+                      <th data-col="status">Stato</th>
+                      <th class="num" data-col="revenue" id="dirRevHead">Fatturato 12 mesi</th>
+                      <th class="dir-hide-cell"><span class="sr-only">Nascondi</span></th>
                     </tr>
                   </thead>
                   <tbody id="dirBody"></tbody>
