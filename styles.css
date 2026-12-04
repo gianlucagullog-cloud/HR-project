@@ -1010,3 +1010,21 @@ body.no-expenses .module-expenses { display: none !important; }
 .dir-hide-btn:hover { color: var(--ink); border-color: var(--line-strong); }
 .dir-table tbody tr.dir-row-hidden td:not(.dir-hide-cell) { opacity: 0.45; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* Simula compenso (scheda dipendente) */
+.sim-wrap { display: grid; gap: 10px; }
+.sim-wrap > #simToggle { justify-self: start; }
+.sim-box { border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; background: var(--surface-2); display: grid; gap: 12px; }
+.sim-intro { margin: 0; font-size: 0.85rem; }
+.sim-inputs { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; align-items: end; }
+.sim-quick { display: grid; gap: 6px; }
+.sim-quick > span { font-size: 0.8rem; }
+.sim-quick div { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip-button { border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 4px 10px; font-size: 0.8rem; cursor: pointer; }
+.chip-button:hover { border-color: var(--line-strong); }
+.sim-table { width: 100%; }
+.sim-table .num { text-align: right; white-space: nowrap; }
+.sim-up { color: var(--success); }
+.sim-down { color: var(--danger); }
+.sim-actions { display: flex; gap: 10px; align-items: center; justify-content: flex-end; flex-wrap: wrap; }
+.sim-actions .status-message { margin: 0 auto 0 0; }
