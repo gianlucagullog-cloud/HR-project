@@ -901,6 +901,7 @@ async function cancelMyValidation(btn) {
 }
 
 async function generateMyInvoice(btn) {
+  if (scenarioActive()) return setStatus(refs.myInvStatus, "Scenario simulato attivo: premi «Ripristina dati reali» prima di generare una fattura.", "error");
   const { me, pay, ym, v } = mySimData();
   if (!(Number(v.amount) > 0)) return;
   btn.disabled = true;
@@ -1205,6 +1206,7 @@ function syncViewUI() {
 // =====================================================================
 
 function render() {
+  renderScenarioBanner();
   renderMetrics();
   renderAlerts();
   renderPendingLists();
@@ -2633,7 +2635,12 @@ function payTableError(error) {
   return msg;
 }
 
+// Compenso usato dal portale: quello reale, oppure quello dello scenario simulato se attivo
 function getPay(employeeId) {
+  return scenarioApply(employeeId, getRealPay(employeeId));
+}
+
+function getRealPay(employeeId) {
   const r = state.payData[employeeId] || {};
   return {
     jobTitle: r.job_title || "",
@@ -2906,6 +2913,7 @@ async function saveDraft(employeeId, ym) {
 // Tariffa in vigore nel mese: ultima voce dello storico con decorrenza <= inizio mese.
 // Senza storico (o prima della prima voce) vale la tariffa attuale della scheda.
 function payAt(employeeId, pay, ym) {
+  if (scenarioHas(employeeId) && ym >= currentYm()) return pay; // scenario: vale dal mese corrente
   const hist = state.rateHistory[employeeId];
   if (!hist?.length) return pay;
   const monthStart = `${ym}-01`;
@@ -3278,6 +3286,7 @@ function renderDirectory() {
     </article>`).join("");
 
   state.dirShownIds = shown.map((r) => r.employee.id);
+  el("dirSimRestore")?.classList.toggle("hidden", !scenarioActive());
   el("dirTable")?.classList.toggle("sim-on", dirSimOn());
   el("dirSimPanel")?.classList.toggle("hidden", !dirSimOn());
   if (el("dirSimToggle")) {
@@ -3763,6 +3772,7 @@ function renderInvoiceHistory(employee, pay) {
 }
 
 async function validateMonth() {
+  if (scenarioActive()) return setStatus(refs.payStatus, "Scenario simulato attivo: premi «Ripristina dati reali» prima di validare una fattura.", "error");
   const ctx = state.lastPayslip;
   if (!ctx || getValidation(state.payMonth)) return;
   const { employee, ps } = ctx;
@@ -3854,6 +3864,7 @@ async function resetPendingLeave() {
 
 async function saveEmployeeSheet(event) {
   event.preventDefault();
+  if (scenarioActive()) return setStatus(refs.empStatus, "Scenario simulato attivo: premi «Ripristina dati reali» prima di salvare la scheda.", "error");
   const employee = getEmployeeById(state.selectedEmployeeId);
   if (!employee) return;
 
@@ -4303,6 +4314,7 @@ function invoiceMailBody({ employee, pay, v, monthLabel }) {
 
 // Scarica il PDF della fattura del mese selezionato (importo validato se presente, altrimenti simulazione)
 async function generateInvoice() {
+  if (scenarioActive()) return setStatus(refs.payStatus, "Scenario simulato attivo: premi «Ripristina dati reali» prima di generare una fattura.", "error");
   const ctx = state.lastPayslip;
   if (!ctx) return;
   const { employee, pay, ps } = ctx;
@@ -4681,7 +4693,7 @@ function setDirSimOn(on) {
 }
 
 function dirCurrentComp(id) {
-  const pay = getPay(id);
+  const pay = getRealPay(id);
   const fixed = pay.payType === "fixed";
   const annual = fixed ? Number(pay.annualSalary) || 0 : annualFromRate(pay.dailyRate);
   const daily = fixed ? (annual ? annual / ANNUAL_PAID_DAYS : 0) : Number(pay.dailyRate) || 0;
@@ -4690,7 +4702,7 @@ function dirCurrentComp(id) {
 
 function dirSimValues(id) {
   const cur = dirCurrentComp(id);
-  const simDaily = state.dirSim[id];
+  const simDaily = state.dirSim[id] ?? scenarioMap()[id];
   const daily = simDaily == null ? cur.daily : simDaily;
   return { cur, daily, annual: round2(daily * ANNUAL_PAID_DAYS), changed: simDaily != null };
 }
@@ -4752,6 +4764,9 @@ function wireDirSimulation() {
   if (!el("dirSimToggle")) return;
   el("dirSimToggle").addEventListener("click", () => setDirSimOn(!dirSimOn()));
   el("dirSimHide").addEventListener("click", () => setDirSimOn(false));
+  el("dirSimApplyReal")?.addEventListener("click", applyScenario);
+  el("dirSimRestore")?.addEventListener("click", restoreRealData);
+  el("scenarioRestore")?.addEventListener("click", restoreRealData);
   el("dirSimReset").addEventListener("click", () => {
     state.dirSim = {};
     el("dirSimPct").value = "";
@@ -4780,4 +4795,93 @@ function wireDirSimulation() {
     else state.dirSim[id] = val;
     updateDirSimRow(id, t.dataset.simAnnual ? "annual" : "daily");
   });
+}
+
+
+// =====================================================================
+// SCENARIO SIMULATO: i compensi simulati valgono "come reali" in tutto il
+// portale (elenco, schede, fatture del mese, costi) solo in questo browser.
+// Nulla viene scritto nel database: salvataggi, validazioni e generazione
+// fatture sono bloccati finché non si preme "Ripristina dati reali".
+// =====================================================================
+function scenarioKey() {
+  return `hr.scenario.${state.profile?.id || "anon"}`;
+}
+
+function scenarioMap() {
+  if (state.scenarioCache && state.scenarioCache.key === scenarioKey()) return state.scenarioCache.map;
+  let map = {};
+  try { map = JSON.parse(localStorage.getItem(scenarioKey()) || "{}") || {}; } catch (_) { map = {}; }
+  state.scenarioCache = { key: scenarioKey(), map };
+  return map;
+}
+
+function saveScenario(map) {
+  state.scenarioCache = { key: scenarioKey(), map };
+  try {
+    if (Object.keys(map).length) localStorage.setItem(scenarioKey(), JSON.stringify(map));
+    else localStorage.removeItem(scenarioKey());
+  } catch (_) { /* storage non disponibile: lo scenario resta solo per questa sessione */ }
+}
+
+function scenarioHas(id) {
+  return state.profile?.role === "admin" && scenarioMap()[id] != null;
+}
+
+function scenarioActive() {
+  return state.profile?.role === "admin" && Object.keys(scenarioMap()).length > 0;
+}
+
+function scenarioApply(id, pay) {
+  if (!scenarioHas(id)) return pay;
+  const daily = Number(scenarioMap()[id]) || 0;
+  const annual = Math.round(daily * ANNUAL_PAID_DAYS * 100) / 100;
+  return { ...pay, dailyRate: daily, annualSalary: annual, simulated: true };
+}
+
+function refreshAfterScenario() {
+  if (refs.empForm) refs.empForm.dataset.for = ""; // ricarica i valori nel modulo della scheda
+  render();
+  if (state.activeView === "costs" && typeof renderCosts === "function") renderCosts(false);
+}
+
+function applyScenario() {
+  const map = { ...scenarioMap() };
+  Object.entries(state.dirSim).forEach(([id, daily]) => {
+    const real = dirCurrentComp(id).daily;
+    if (daily == null || Math.abs(Number(daily) - real) < 0.005) delete map[id];
+    else map[id] = Math.round(Number(daily) * 100) / 100;
+  });
+  if (!Object.keys(map).length) {
+    return setStatus(el("dirSimStatus"), "Nessun compenso diverso da quello reale da applicare.", "error");
+  }
+  saveScenario(map);
+  state.dirSim = {};
+  refreshAfterScenario();
+  setStatus(el("dirSimStatus"), `Scenario applicato a ${Object.keys(map).length} dipendent${Object.keys(map).length === 1 ? "e" : "i"}: il portale ora usa questi compensi.`, "success");
+}
+
+function restoreRealData() {
+  if (!scenarioActive()) return;
+  if (!confirm("Ripristinare i dati reali? Lo scenario simulato verrà eliminato.")) return;
+  saveScenario({});
+  state.dirSim = {};
+  refreshAfterScenario();
+  setStatus(el("dirSimStatus"), "Dati reali ripristinati.", "success");
+}
+
+function renderScenarioBanner() {
+  const bar = el("scenarioBanner");
+  if (!bar) return;
+  const on = scenarioActive();
+  bar.classList.toggle("hidden", !on);
+  document.body.classList.toggle("scenario-on", on);
+  if (!on) return;
+  const map = scenarioMap();
+  let diff = 0;
+  Object.entries(map).forEach(([id, daily]) => { diff += Number(daily) * ANNUAL_PAID_DAYS - getRealPay(id).annualSalary; });
+  const names = Object.keys(map).map((id) => getEmployeeById(id)?.fullName).filter(Boolean);
+  el("scenarioText").innerHTML = `<strong>Scenario simulato attivo</strong> · ${names.length} compens${names.length === 1 ? "o modificato" : "i modificati"}
+    (${diff >= 0 ? "+" : ""}${fmtEur(diff)} all'anno) · i dati mostrati non sono reali: salvataggio schede, validazione e generazione fatture sono bloccati.`;
+  el("scenarioText").title = names.join(", ");
 }
