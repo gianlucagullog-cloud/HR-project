@@ -2457,9 +2457,10 @@ function bindEmployeeSheetEvents() {
     if (row) openEmployee(row.dataset.emp);
   };
   wireDirectoryPrefs();
+  wireDirSimulation();
   refs.dirBody.addEventListener("click", (e) => openFromRow(e.target));
   refs.dirBody.addEventListener("keydown", (e) => {
-    if (e.target.closest("[data-dir-toggle]")) return;
+    if (e.target.closest("[data-dir-toggle], .sim-cell")) return;
     if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openFromRow(e.target); }
   });
 
@@ -2496,7 +2497,6 @@ function bindEmployeeSheetEvents() {
   refs.empRate.addEventListener("input", syncSalaryField);
   refs.empSalary.addEventListener("input", syncSalaryField);
   refs.empPayType.addEventListener("change", syncSalaryField);
-  wireCompSimulation();
   refs.empIban.addEventListener("input", syncIbanHint);
   refs.empIban.addEventListener("blur", () => { refs.empIban.value = formatIban(refs.empIban.value); });
 
@@ -3277,6 +3277,13 @@ function renderDirectory() {
       <span class="metric-detail">${sub}</span>
     </article>`).join("");
 
+  state.dirShownIds = shown.map((r) => r.employee.id);
+  el("dirTable")?.classList.toggle("sim-on", dirSimOn());
+  el("dirSimPanel")?.classList.toggle("hidden", !dirSimOn());
+  if (el("dirSimToggle")) {
+    el("dirSimToggle").textContent = dirSimOn() ? "Chiudi simulazione" : "Simula compensi";
+    el("dirSimToggle").setAttribute("aria-pressed", String(dirSimOn()));
+  }
   refs.dirMonthHead.textContent = `Fattura ${monthLabel.toLowerCase()}`;
   refs.dirCount.textContent = (shown.length === rows.length ? `${rows.length} dipendenti` : `${shown.length} di ${rows.length}`)
     + (hiddenCount && !showHidden ? ` · ${hiddenCount} nascost${hiddenCount === 1 ? "o" : "i"}` : "");
@@ -3315,13 +3322,15 @@ function renderDirectory() {
           const span = rev.first === rev.last ? shortYm(rev.first) : `${shortYm(rev.first)} – ${shortYm(rev.last)}`;
           return `${fmtEur(rev.amount)}<span class="dir-sub">${rev.count} ${rev.count === 1 ? "fattura" : "fatture"} · ${span}</span>`;
         })()}</td>
+        ${dirSimCells(employee.id)}
         <td class="dir-hide-cell">
           <button type="button" class="dir-hide-btn" data-dir-toggle="${employee.id}"
             title="${isHidden ? "Mostra di nuovo in elenco" : "Nascondi dall'elenco"}">${isHidden ? "Mostra" : "Nascondi"}</button>
         </td>
       </tr>`;
-  }).join("") : `<tr><td colspan="8" class="empty-state">${matching.length
+  }).join("") : `<tr><td colspan="12" class="empty-state">${matching.length
     ? `Tutti i dipendenti trovati sono nascosti: spunta «Mostra nascosti».` : "Nessun dipendente corrisponde ai filtri."}</td></tr>`;
+  renderDirSimSummary();
 }
 
 // ---- Elenco dipendenti: colonne e persone nascoste (preferenze per admin, salvate nel browser) ----
@@ -3346,10 +3355,11 @@ function dirPrefs() {
       hiddenEmps: Array.isArray(p.hiddenEmps) ? p.hiddenEmps.map(String) : [],
       // revMonths: vecchia preferenza (solo mesi), convertita nel nuovo formato
       revPeriod: DIR_REV_PERIODS.includes(p.revPeriod) ? p.revPeriod
-        : (DIR_REV_PERIODS.includes(`m${p.revMonths}`) ? `m${p.revMonths}` : "m12")
+        : (DIR_REV_PERIODS.includes(`m${p.revMonths}`) ? `m${p.revMonths}` : "m12"),
+      simOn: p.simOn === true
     };
   } catch (_) {
-    return { hiddenCols: [], hiddenEmps: [], revPeriod: "m12" };
+    return { hiddenCols: [], hiddenEmps: [], revPeriod: "m12", simOn: false };
   }
 }
 
@@ -3441,7 +3451,6 @@ function renderEmployeeSheet() {
     refs.empRate.value = pay.payType === "daily" ? (pay.dailyRate || "") : "";
     refs.empSalary.value = pay.payType === "fixed" ? (pay.annualSalary || "") : "";
     syncSalaryField();
-    resetCompSimulation();
     refs.empQuota.value = employee.annualQuota ?? DEFAULT_QUOTA;
     refs.empNotes.value = pay.notes;
     if (refs.empModInvoicing) refs.empModInvoicing.checked = employee.invoicingEnabled !== false;
@@ -4652,88 +4661,123 @@ function getEmployeeByEmail(email) {
 
 
 // =====================================================================
-// SIMULA COMPENSO (scheda dipendente): fatturato annuo ↔ giornaliero
-// annuo = giornaliero × 228 (ANNUAL_PAID_DAYS). Nulla viene salvato finché
-// l'admin non preme "Applica alla scheda" e poi "Salva scheda".
+// SIMULA COMPENSI (pagina Dipendenti): per ogni riga un nuovo fatturato
+// annuo o giornaliero (annuo = giornaliero × 228), con totali e differenze.
+// Solo simulazione: non salva nulla. Mostra/nascondi con il pulsante.
 // =====================================================================
-function simCurrent() {
-  const emp = getEmployeeById(state.selectedEmployeeId);
-  if (!emp) return { daily: 0, annual: 0, fixed: false };
-  const pay = getPay(emp.id);
-  const fixed = pay.payType === "fixed";
-  const annual = fixed ? Number(pay.annualSalary) || 0 : annualFromRate(pay.dailyRate);
-  const daily = fixed ? (annual ? annual / ANNUAL_PAID_DAYS : 0) : Number(pay.dailyRate) || 0;
-  return { daily, annual, fixed };
-}
+state.dirSim = state.dirSim || {};   // id dipendente -> giornaliero simulato
 
 function round2(n) { return Math.round(n * 100) / 100; }
 
-function renderCompSimulation() {
-  const body = el("simBody");
-  if (!body) return;
-  const cur = simCurrent();
-  const daily = Number(el("simDaily").value) || 0;
-  const annual = Number(el("simAnnual").value) || 0;
-  const diff = (a, b) => {
-    const d = b - a;
-    if (!a && !b) return "-";
-    const pct = a ? ` (${d >= 0 ? "+" : ""}${(d / a * 100).toFixed(1).replace(".", ",")}%)` : "";
-    return `<span class="${d > 0 ? "sim-up" : d < 0 ? "sim-down" : ""}">${d > 0 ? "+" : ""}${fmtEur(d)}${pct}</span>`;
-  };
-  const rows = [
-    ["Giornaliero", cur.daily, daily],
-    [`Fatturato annuo (× ${ANNUAL_PAID_DAYS} gg)`, cur.annual, annual],
-    ["Media mensile (annuo ÷ 12)", cur.annual / 12, annual / 12],
-    ["Mese tipo da 21 giorni", cur.daily * 21, daily * 21]
-  ];
-  body.innerHTML = rows.map(([label, a, b]) => `
-    <tr><td>${label}</td><td class="num">${a ? fmtEur(a) : "-"}</td><td class="num"><strong>${b ? fmtEur(b) : "-"}</strong></td><td class="num">${diff(a, b)}</td></tr>`).join("");
+function dirSimOn() {
+  return dirPrefs().simOn === true;
 }
 
-function resetCompSimulation() {
-  if (!el("simAnnual")) return;
-  const cur = simCurrent();
-  el("simAnnual").value = cur.annual ? round2(cur.annual) : "";
-  el("simDaily").value = cur.daily ? round2(cur.daily) : "";
-  setStatus(el("simStatus"), "");
-  renderCompSimulation();
+function setDirSimOn(on) {
+  const p = dirPrefs();
+  p.simOn = on;
+  saveDirPrefs(p);
+  renderDirectory();
 }
 
-function wireCompSimulation() {
-  if (!el("simToggle")) return;
-  el("simToggle").addEventListener("click", () => {
-    const box = el("simBox");
-    const opening = box.classList.contains("hidden");
-    box.classList.toggle("hidden", !opening);
-    el("simToggle").textContent = opening ? "Chiudi simulazione" : "Simula compenso";
-    if (opening) resetCompSimulation();
+function dirCurrentComp(id) {
+  const pay = getPay(id);
+  const fixed = pay.payType === "fixed";
+  const annual = fixed ? Number(pay.annualSalary) || 0 : annualFromRate(pay.dailyRate);
+  const daily = fixed ? (annual ? annual / ANNUAL_PAID_DAYS : 0) : Number(pay.dailyRate) || 0;
+  return { daily, annual };
+}
+
+function dirSimValues(id) {
+  const cur = dirCurrentComp(id);
+  const simDaily = state.dirSim[id];
+  const daily = simDaily == null ? cur.daily : simDaily;
+  return { cur, daily, annual: round2(daily * ANNUAL_PAID_DAYS), changed: simDaily != null };
+}
+
+function dirSimDiffHtml(a, b) {
+  const d = round2(b - a);
+  if (!d) return `<span class="muted">-</span>`;
+  const pct = a ? ` <span class="dir-sub">${d > 0 ? "+" : ""}${(d / a * 100).toFixed(1).replace(".", ",")}%</span>` : "";
+  return `<span class="${d > 0 ? "sim-up" : "sim-down"}">${d > 0 ? "+" : ""}${fmtEur(d)}</span>${pct}`;
+}
+
+function dirSimCells(id) {
+  if (!dirSimOn()) return "";
+  const v = dirSimValues(id);
+  return `
+        <td class="num sim-col">${v.cur.annual ? fmtEur(v.cur.annual) : "-"}<span class="dir-sub">${v.cur.daily ? `${fmtEur(v.cur.daily)} al giorno` : ""}</span></td>
+        <td class="num sim-col sim-cell"><input type="number" min="0" step="100" class="sim-input" data-sim-annual="${id}" value="${v.annual || ""}" /></td>
+        <td class="num sim-col sim-cell"><input type="number" min="0" step="0.01" class="sim-input" data-sim-daily="${id}" value="${v.daily ? round2(v.daily) : ""}" /></td>
+        <td class="num sim-col" data-sim-diff="${id}">${dirSimDiffHtml(v.cur.annual, v.annual)}</td>`;
+}
+
+function renderDirSimSummary() {
+  const box = el("dirSimSummary");
+  if (!box || !dirSimOn()) return;
+  const ids = state.dirShownIds || [];
+  let cur = 0, sim = 0, changed = 0;
+  ids.forEach((id) => {
+    const v = dirSimValues(id);
+    cur += v.cur.annual;
+    sim += v.annual;
+    if (v.changed) changed += 1;
   });
-  el("simAnnual").addEventListener("input", () => {
-    const a = Number(el("simAnnual").value) || 0;
-    el("simDaily").value = a ? round2(a / ANNUAL_PAID_DAYS) : "";
-    renderCompSimulation();
+  const diff = round2(sim - cur);
+  box.innerHTML = [
+    ["Annuo attuale", fmtEur(cur), `${ids.length} dipendenti visibili`],
+    ["Annuo simulato", fmtEur(sim), `${changed} modificat${changed === 1 ? "o" : "i"}`],
+    ["Differenza annua", `${diff > 0 ? "+" : ""}${fmtEur(diff)}`, cur ? `${diff >= 0 ? "+" : ""}${(diff / cur * 100).toFixed(1).replace(".", ",")}%` : ""],
+    ["Differenza mensile", `${diff > 0 ? "+" : ""}${fmtEur(diff / 12)}`, "annua ÷ 12"]
+  ].map(([label, value, sub]) => `
+    <article class="metric-card">
+      <span class="metric-label">${label}</span>
+      <strong class="metric-value">${value}</strong>
+      <span class="metric-detail">${sub}</span>
+    </article>`).join("");
+}
+
+// Aggiorna solo la riga toccata (così il campo non perde il focus)
+function updateDirSimRow(id, source) {
+  const row = refs.dirBody.querySelector(`tr[data-emp="${id}"]`);
+  if (!row) return;
+  const v = dirSimValues(id);
+  if (source !== "annual") row.querySelector(`[data-sim-annual="${id}"]`).value = v.annual || "";
+  if (source !== "daily") row.querySelector(`[data-sim-daily="${id}"]`).value = v.daily ? round2(v.daily) : "";
+  row.querySelector(`[data-sim-diff="${id}"]`).innerHTML = dirSimDiffHtml(v.cur.annual, v.annual);
+  renderDirSimSummary();
+}
+
+function wireDirSimulation() {
+  if (!el("dirSimToggle")) return;
+  el("dirSimToggle").addEventListener("click", () => setDirSimOn(!dirSimOn()));
+  el("dirSimHide").addEventListener("click", () => setDirSimOn(false));
+  el("dirSimReset").addEventListener("click", () => {
+    state.dirSim = {};
+    el("dirSimPct").value = "";
+    renderDirectory();
   });
-  el("simDaily").addEventListener("input", () => {
-    const d = Number(el("simDaily").value) || 0;
-    el("simAnnual").value = d ? round2(d * ANNUAL_PAID_DAYS) : "";
-    renderCompSimulation();
+  el("dirSimPctApply").addEventListener("click", () => {
+    const pct = Number(el("dirSimPct").value);
+    if (!pct) return;
+    (state.dirShownIds || []).forEach((id) => {
+      const cur = dirCurrentComp(id);
+      if (cur.daily) state.dirSim[id] = round2(cur.daily * (1 + pct / 100));
+    });
+    renderDirectory();
   });
-  document.querySelectorAll("[data-sim-pct]").forEach((b) => b.addEventListener("click", () => {
-    const base = simCurrent();
-    const f = 1 + Number(b.dataset.simPct) / 100;
-    const d = round2(base.daily * f);
-    el("simDaily").value = d || "";
-    el("simAnnual").value = d ? round2(d * ANNUAL_PAID_DAYS) : "";
-    renderCompSimulation();
-  }));
-  el("simReset").addEventListener("click", resetCompSimulation);
-  el("simApply").addEventListener("click", () => {
-    const d = Number(el("simDaily").value) || 0;
-    const a = Number(el("simAnnual").value) || 0;
-    if (!d || !a) return setStatus(el("simStatus"), "Inserisci un fatturato annuo o un giornaliero.", "error");
-    if (refs.empPayType.value === "fixed") refs.empSalary.value = a.toFixed(2);
-    else refs.empRate.value = d.toFixed(2);
-    syncSalaryField();
-    setStatus(el("simStatus"), "Valori copiati nei dati contrattuali: premi «Salva scheda» per confermarli.", "success");
+  // I campi nella tabella non aprono la scheda del dipendente
+  refs.dirBody.addEventListener("click", (e) => {
+    if (e.target.closest(".sim-cell")) e.stopImmediatePropagation();
+  }, true);
+  refs.dirBody.addEventListener("input", (e) => {
+    const t = e.target;
+    const id = t.dataset.simAnnual || t.dataset.simDaily;
+    if (!id) return;
+    const val = Number(t.value);
+    if (t.value === "") delete state.dirSim[id];
+    else if (t.dataset.simAnnual) state.dirSim[id] = val / ANNUAL_PAID_DAYS;
+    else state.dirSim[id] = val;
+    updateDirSimRow(id, t.dataset.simAnnual ? "annual" : "daily");
   });
 }
