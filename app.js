@@ -2456,8 +2456,10 @@ function bindEmployeeSheetEvents() {
     const row = target.closest("tr[data-emp]");
     if (row) openEmployee(row.dataset.emp);
   };
+  wireDirectoryPrefs();
   refs.dirBody.addEventListener("click", (e) => openFromRow(e.target));
   refs.dirBody.addEventListener("keydown", (e) => {
+    if (e.target.closest("[data-dir-toggle]")) return;
     if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openFromRow(e.target); }
   });
 
@@ -3138,16 +3140,34 @@ async function loadDirectoryData() {
   if (!supabaseClient || state.profile?.role !== "admin") return;
   const ym = currentYm();
   const { start } = monthBounds(ym);
-  const [valRes, itemsRes] = await Promise.all([
+  const histStart = monthBounds(ymShift(ym, -12)).start;
+  const [valRes, itemsRes, histRes] = await Promise.all([
     supabaseClient.from("payslip_validations").select("employee_id, month, amount, sent_at").eq("month", start),
-    supabaseClient.from("payslip_items").select("employee_id, month, kind, description, days, amount").eq("month", start)
+    supabaseClient.from("payslip_items").select("employee_id, month, kind, description, days, amount").eq("month", start),
+    // Fatturato: fatture validate dei 12 mesi chiusi prima del mese corrente
+    supabaseClient.from("payslip_validations").select("employee_id, month, amount").gte("month", histStart).lt("month", start)
   ]);
   state.dir = {
     ym,
     validations: valRes.error ? [] : valRes.data,
-    items: itemsRes.error ? [] : itemsRes.data
+    items: itemsRes.error ? [] : itemsRes.data,
+    history: histRes.error ? [] : histRes.data
   };
   renderDirectory();
+}
+
+function ymShift(ym, delta) {
+  const [y, m] = ym.split("-").map(Number);
+  const d = new Date(y, m - 1 + delta, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+}
+
+// Fatturato validato di un dipendente negli ultimi N mesi chiusi (mese corrente escluso)
+function dirRevenue(employeeId, ym, dir, months) {
+  const from = monthBounds(ymShift(ym, -months)).start;
+  const to = monthBounds(ym).start;
+  const list = (dir?.history || []).filter((h) => h.employee_id === employeeId && h.month >= from && h.month < to);
+  return { amount: list.reduce((sum, h) => sum + Number(h.amount || 0), 0), count: list.length };
 }
 
 function initials(name) {
@@ -3201,9 +3221,25 @@ function renderDirectory() {
   refs.dirDept.innerHTML = `<option value="">Tutti i dipartimenti</option>` +
     depts.map((d) => `<option value="${escapeHtml(d)}" ${d === curDept ? "selected" : ""}>${escapeHtml(d)}</option>`).join("");
   const q = refs.dirSearch.value.trim().toLowerCase();
-  const shown = rows.filter((r) =>
+  const prefs = dirPrefs();
+  const hiddenSet = new Set(prefs.hiddenEmps);
+  const showHidden = el("dirShowHidden")?.checked;
+  const matching = rows.filter((r) =>
     (!curDept || r.pay.department === curDept) &&
     (!q || [r.employee.fullName, r.employee.email, r.pay.jobTitle, r.pay.department].join(" ").toLowerCase().includes(q)));
+  const shown = matching.filter((r) => showHidden || !hiddenSet.has(r.employee.id));
+  const hiddenCount = rows.filter((r) => hiddenSet.has(r.employee.id)).length;
+  applyDirColumns(prefs);
+  const revMonths = prefs.revMonths;
+  const revFrom = ymShift(ym, -revMonths);
+  const revTo = ymShift(ym, -1);
+  if (el("dirRevMonths")) el("dirRevMonths").value = String(revMonths);
+  if (el("dirRevHead")) {
+    el("dirRevHead").textContent = revMonths === 1 ? "Fatturato ultimo mese" : `Fatturato ${revMonths} mesi`;
+    el("dirRevHead").title = revMonths === 1 ? monthName(revTo) : `${monthName(revFrom)} – ${monthName(revTo)} (fatture validate)`;
+  }
+  el("dirShowHiddenWrap")?.classList.toggle("hidden", !hiddenCount);
+  if (el("dirShowHiddenLabel")) el("dirShowHiddenLabel").textContent = `Mostra nascosti (${hiddenCount})`;
 
   // Riepilogo
   const monthLabel = monthName(ym);
@@ -3225,7 +3261,8 @@ function renderDirectory() {
     </article>`).join("");
 
   refs.dirMonthHead.textContent = `Fattura ${monthLabel.toLowerCase()}`;
-  refs.dirCount.textContent = shown.length === rows.length ? `${rows.length} dipendenti` : `${shown.length} di ${rows.length}`;
+  refs.dirCount.textContent = (shown.length === rows.length ? `${rows.length} dipendenti` : `${shown.length} di ${rows.length}`)
+    + (hiddenCount && !showHidden ? ` · ${hiddenCount} nascost${hiddenCount === 1 ? "o" : "i"}` : "");
 
   refs.dirBody.innerHTML = shown.length ? shown.map((r) => {
     const { employee, pay, lb, v, missing } = r;
@@ -3236,8 +3273,9 @@ function renderDirectory() {
     const status = v
       ? (v.sent_at ? `<span class="badge Approved">Inviata</span>` : `<span class="badge neutral">Validata</span>`)
       : `<span class="badge Pending">Da validare</span>`;
+    const isHidden = hiddenSet.has(employee.id);
     return `
-      <tr data-emp="${employee.id}" tabindex="0">
+      <tr data-emp="${employee.id}" tabindex="0"${isHidden ? ` class="dir-row-hidden"` : ""}>
         <td>
           <div class="dir-person">
             <span class="dir-avatar">${escapeHtml(initials(employee.fullName))}</span>
@@ -3248,14 +3286,90 @@ function renderDirectory() {
             </div>
           </div>
         </td>
-        <td>${escapeHtml(pay.jobTitle || "-")}<span class="dir-sub">${escapeHtml(pay.department || "Nessun dipartimento")}</span></td>
-        <td class="num">${comp}</td>
-        <td class="num ${lb.remaining < 0 ? "negative-text" : ""}">${fmtDays(lb.remaining)} gg<span class="dir-sub">su ${fmtDays(lb.total)}</span></td>
-        <td class="num">${r.noInv ? `<span class="muted">-</span>` : `${fmtEur(r.amount)}<span class="dir-sub">${v ? "validato" : (r.ps.totalEdited || r.ps.daysEdited)
+        <td data-col="role">${escapeHtml(pay.jobTitle || "-")}<span class="dir-sub">${escapeHtml(pay.department || "Nessun dipartimento")}</span></td>
+        <td class="num" data-col="pay">${comp}</td>
+        <td class="num ${lb.remaining < 0 ? "negative-text" : ""}" data-col="leave">${fmtDays(lb.remaining)} gg<span class="dir-sub">su ${fmtDays(lb.total)}</span></td>
+        <td class="num" data-col="invoice">${r.noInv ? `<span class="muted">-</span>` : `${fmtEur(r.amount)}<span class="dir-sub">${v ? "validato" : (r.ps.totalEdited || r.ps.daysEdited)
           ? `modificato a mano · calcolato ${fmtEur(r.ps.computedTotal)}` : "simulato"}</span>${anomalyNote(r)}`}</td>
-        <td>${noInvBadge || status}</td>
+        <td data-col="status">${noInvBadge || status}</td>
+        <td class="num" data-col="revenue">${(() => {
+          const rev = dirRevenue(employee.id, ym, dir, revMonths);
+          return rev.count
+            ? `${fmtEur(rev.amount)}<span class="dir-sub">${rev.count} ${rev.count === 1 ? "fattura" : "fatture"}</span>`
+            : `<span class="muted">-</span>`;
+        })()}</td>
+        <td class="dir-hide-cell">
+          <button type="button" class="dir-hide-btn" data-dir-toggle="${employee.id}"
+            title="${isHidden ? "Mostra di nuovo in elenco" : "Nascondi dall'elenco"}">${isHidden ? "Mostra" : "Nascondi"}</button>
+        </td>
       </tr>`;
-  }).join("") : `<tr><td colspan="6" class="empty-state">Nessun dipendente corrisponde ai filtri.</td></tr>`;
+  }).join("") : `<tr><td colspan="8" class="empty-state">${matching.length
+    ? `Tutti i dipendenti trovati sono nascosti: spunta «Mostra nascosti».` : "Nessun dipendente corrisponde ai filtri."}</td></tr>`;
+}
+
+// ---- Elenco dipendenti: colonne e persone nascoste (preferenze per admin, salvate nel browser) ----
+const DIR_COLS = ["role", "pay", "leave", "invoice", "status", "revenue"];
+const DIR_REV_MONTHS = [1, 3, 6, 12];
+
+function dirPrefsKey() {
+  return `hr.dirPrefs.${state.profile?.id || "anon"}`;
+}
+
+function dirPrefs() {
+  try {
+    const p = JSON.parse(localStorage.getItem(dirPrefsKey()) || "{}");
+    return {
+      hiddenCols: Array.isArray(p.hiddenCols) ? p.hiddenCols.filter((c) => DIR_COLS.includes(c)) : [],
+      hiddenEmps: Array.isArray(p.hiddenEmps) ? p.hiddenEmps.map(String) : [],
+      revMonths: DIR_REV_MONTHS.includes(Number(p.revMonths)) ? Number(p.revMonths) : 12
+    };
+  } catch (_) {
+    return { hiddenCols: [], hiddenEmps: [], revMonths: 12 };
+  }
+}
+
+function saveDirPrefs(p) {
+  try { localStorage.setItem(dirPrefsKey(), JSON.stringify(p)); } catch (_) { /* storage non disponibile */ }
+}
+
+function applyDirColumns(prefs = dirPrefs()) {
+  const table = el("dirTable");
+  if (!table) return;
+  DIR_COLS.forEach((c) => table.classList.toggle(`hide-col-${c}`, prefs.hiddenCols.includes(c)));
+  document.querySelectorAll("[data-dir-col]").forEach((box) => { box.checked = !prefs.hiddenCols.includes(box.dataset.dirCol); });
+}
+
+function wireDirectoryPrefs() {
+  document.querySelectorAll("[data-dir-col]").forEach((box) => box.addEventListener("change", () => {
+    const p = dirPrefs();
+    const col = box.dataset.dirCol;
+    p.hiddenCols = box.checked ? p.hiddenCols.filter((c) => c !== col) : [...new Set([...p.hiddenCols, col])];
+    saveDirPrefs(p);
+    applyDirColumns(p);
+  }));
+  el("dirShowHidden")?.addEventListener("change", renderDirectory);
+  el("dirRevMonths")?.addEventListener("change", (e) => {
+    const p = dirPrefs();
+    p.revMonths = Number(e.target.value);
+    saveDirPrefs(p);
+    renderDirectory();
+  });
+  // Clic su "Nascondi"/"Mostra": non apre la scheda del dipendente
+  refs.dirBody.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-dir-toggle]");
+    if (!btn) return;
+    e.stopImmediatePropagation();
+    const id = btn.dataset.dirToggle;
+    const p = dirPrefs();
+    p.hiddenEmps = p.hiddenEmps.includes(id) ? p.hiddenEmps.filter((x) => x !== id) : [...p.hiddenEmps, id];
+    saveDirPrefs(p);
+    renderDirectory();
+  }, true);
+  // Chiudi il menu colonne cliccando fuori
+  document.addEventListener("click", (e) => {
+    const menu = el("dirColsMenu");
+    if (menu?.open && !menu.contains(e.target)) menu.open = false;
+  });
 }
 
 function renderEmployeeSheet() {
