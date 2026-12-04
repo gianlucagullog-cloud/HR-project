@@ -529,6 +529,24 @@
                     <input type="number" id="empSalary" min="0" step="0.01" readonly tabindex="-1" />
                     <small class="metric-detail" id="empRateHint">Calcolato: daily rate × 228 giorni</small>
                   </label>
+                  <div class="full-width fix-wrap">
+                    <button type="button" class="ghost-button small-button" id="fixPayToggle">Correggi salario e ricalcola fatture pregresse</button>
+                    <div class="fix-panel hidden" id="fixPayPanel">
+                      <p class="metric-detail">Per correggere un compenso inserito per errore: imposta il salario annuo corretto e da quale mese vale. Le fatture validate da quel mese vengono ricalcolate (rimborsi e voci extra restano invariati) e ogni correzione resta registrata. Puoi sempre ripristinare i dati precedenti dal registro qui sotto.</p>
+                      <div class="fix-grid">
+                        <label><span>Salario annuo corretto (€)</span><input type="number" id="fixPaySalary" min="0" step="0.01" /></label>
+                        <label><span>Daily rate risultante (€)</span><input type="number" id="fixPayRate" min="0" step="0.01" /></label>
+                        <label><span>Vale dal mese</span><input type="month" id="fixPayFrom" /></label>
+                      </div>
+                      <div id="fixPayPreview"></div>
+                      <div class="fix-actions">
+                        <button type="button" class="primary-button small-button" id="fixPayApply" disabled>Applica correzione</button>
+                        <button type="button" class="ghost-button small-button" id="fixPayCancel">Annulla</button>
+                      </div>
+                      <p class="status-message" id="fixPayStatus"></p>
+                      <div id="fixPayLog"></div>
+                    </div>
+                  </div>
                   <label>
                     <span>Quota ferie annua (gg)</span>
                     <input type="number" id="empQuota" min="0" max="365" />
