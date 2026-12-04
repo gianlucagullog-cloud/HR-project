@@ -2496,6 +2496,7 @@ function bindEmployeeSheetEvents() {
   refs.empRate.addEventListener("input", syncSalaryField);
   refs.empSalary.addEventListener("input", syncSalaryField);
   refs.empPayType.addEventListener("change", syncSalaryField);
+  wireFixPay();
   refs.empIban.addEventListener("input", syncIbanHint);
   refs.empIban.addEventListener("blur", () => { refs.empIban.value = formatIban(refs.empIban.value); });
 
@@ -3440,6 +3441,7 @@ function renderEmployeeSheet() {
     refs.empRate.value = pay.payType === "daily" ? (pay.dailyRate || "") : "";
     refs.empSalary.value = pay.payType === "fixed" ? (pay.annualSalary || "") : "";
     syncSalaryField();
+  resetFixPay();
     refs.empQuota.value = employee.annualQuota ?? DEFAULT_QUOTA;
     refs.empNotes.value = pay.notes;
     if (refs.empModInvoicing) refs.empModInvoicing.checked = employee.invoicingEnabled !== false;
@@ -4646,4 +4648,280 @@ async function loadMailHistory() {
 
 function getEmployeeByEmail(email) {
   return state.allUsers.find((u) => (u.email || "").toLowerCase() === String(email || "").toLowerCase());
+}
+
+
+// ---------------------------------------------------------------------
+// CORREGGI SALARIO (scheda dipendente): ricalcola le fatture validate
+// da un mese in poi con il compenso corretto. Le voci extra (rimborsi,
+// bonus) restano invariate; ogni correzione viene registrata in
+// details.corrections della fattura, con i valori precedenti.
+// ---------------------------------------------------------------------
+const fixPay = { rows: [], loading: false };
+
+function fixEl(id) { return document.getElementById(id); }
+
+function resetFixPay() {
+  const panel = fixEl("fixPayPanel");
+  if (!panel) return;
+  panel.classList.add("hidden");
+  fixEl("fixPayPreview").innerHTML = "";
+  fixEl("fixPayApply").disabled = true;
+  setStatus(fixEl("fixPayStatus"), "");
+  fixPay.rows = [];
+}
+
+function fixPayPayType() {
+  return state.payData[state.selectedEmployeeId]?.pay_type === "fixed" ? "fixed" : "daily";
+}
+
+async function openFixPay() {
+  const empId = state.selectedEmployeeId;
+  const pay = getPay(empId);
+  fixEl("fixPayPanel").classList.remove("hidden");
+  fixEl("fixPaySalary").value = pay.annualSalary ? pay.annualSalary.toFixed(2) : "";
+  fixEl("fixPayRate").value = pay.dailyRate ? pay.dailyRate.toFixed(2) : "";
+  setStatus(fixEl("fixPayStatus"), "Carico le fatture validate…");
+  const { data, error } = await supabaseClient.from("payslip_validations")
+    .select("id, month, amount, daily_rate, worked_days, bonus_amount, details, sent_at")
+    .eq("employee_id", empId).order("month", { ascending: true });
+  if (error) return setStatus(fixEl("fixPayStatus"), error.message, "error");
+  fixPay.rows = data || [];
+  setStatus(fixEl("fixPayStatus"), fixPay.rows.length ? "" : "Nessuna fattura validata per questo dipendente.");
+  const first = fixPay.rows[0]?.month.slice(0, 7) || currentYm();
+  if (!fixEl("fixPayFrom").value) fixEl("fixPayFrom").value = first;
+  renderFixPreview();
+  renderFixLog();
+}
+
+function fixPayNewValues() {
+  const salary = Math.round((Number(fixEl("fixPaySalary").value) || 0) * 100) / 100;
+  const rate = Math.round((salary / ANNUAL_PAID_DAYS) * 100) / 100;
+  return { salary, rate };
+}
+
+function fixPayCompute(v, salary, rate, payType) {
+  const d = v.details || {};
+  const items = Array.isArray(d.items) ? d.items : [];
+  const extras = items.reduce((s, i) => s + (Number(i.amount) || 0), 0) + (Number(d.ferie_amount) || 0);
+  const fixed = (d.pay_type || payType) === "fixed";
+  const days = Number(v.worked_days) || 0;
+  const base = fixed ? Math.round((salary / 12) * 100) / 100 : Math.round(days * rate * 100) / 100;
+  const amount = Math.round((base + extras) * 100) / 100;
+  return { base, amount, fixed, days, diff: Math.round((amount - Number(v.amount)) * 100) / 100 };
+}
+
+function fixPayTargets() {
+  const from = fixEl("fixPayFrom").value;
+  return from ? fixPay.rows.filter((v) => v.month.slice(0, 7) >= from) : [];
+}
+
+function renderFixPreview() {
+  const box = fixEl("fixPayPreview");
+  const { salary, rate } = fixPayNewValues();
+  const payType = fixPayPayType();
+  const targets = fixPayTargets();
+  fixEl("fixPayApply").disabled = !(salary > 0 && fixEl("fixPayFrom").value);
+  if (!targets.length) {
+    box.innerHTML = fixPay.rows.length ? `<p class="metric-detail">Nessuna fattura validata da questo mese: verrà aggiornato solo il compenso.</p>` : "";
+    return;
+  }
+  let tot = 0;
+  const body = targets.map((v) => {
+    const c = fixPayCompute(v, salary, rate, payType);
+    tot += c.diff;
+    return `<tr${c.diff ? ' class="fix-changed"' : ""}>
+      <td>${escapeHtml(monthName(v.month.slice(0, 7)))}</td>
+      <td>${escapeHtml(v.details?.invoice_number || "")}</td>
+      <td>${c.fixed ? "fisso" : c.days}</td>
+      <td>${fmtEur(v.amount)}</td>
+      <td>${fmtEur(c.amount)}</td>
+      <td>${c.diff > 0 ? "+" : ""}${fmtEur(c.diff)}</td>
+      <td>${v.sent_at ? `<span class="badge Pending">Inviata il ${formatDate(v.sent_at)}</span>` : ""}</td>
+    </tr>`;
+  }).join("");
+  const sent = targets.filter((v) => v.sent_at && fixPayCompute(v, salary, rate, payType).diff).length;
+  box.innerHTML = `<div class="table-wrap"><table class="payslip-table fix-table">
+    <thead><tr><th>Mese</th><th>N.</th><th>Giorni</th><th>Importo attuale</th><th>Importo corretto</th><th>Differenza</th><th></th></tr></thead>
+    <tbody>${body}</tbody>
+    <tfoot><tr><td colspan="5"><strong>Differenza totale</strong></td><td><strong>${tot > 0 ? "+" : ""}${fmtEur(tot)}</strong></td><td></td></tr></tfoot>
+  </table></div>${sent ? `<p class="metric-detail">${sent} fattur${sent === 1 ? "a è già stata inviata" : "e sono già state inviate"}: dopo la correzione andranno riemesse o comunicate.</p>` : ""}`;
+}
+
+async function applyFixPay() {
+  const empId = state.selectedEmployeeId;
+  const employee = getEmployeeById(empId);
+  const old = state.payData[empId];
+  if (!employee || !old) return;
+  const { salary, rate } = fixPayNewValues();
+  const from = fixEl("fixPayFrom").value;
+  if (!(salary > 0) || !from) return;
+  const payType = fixPayPayType();
+  const targets = fixPayTargets().map((v) => ({ v, c: fixPayCompute(v, salary, rate, payType) })).filter((x) => x.c.diff || Number(x.v.daily_rate) !== rate);
+  const tot = targets.reduce((s, x) => s + x.c.diff, 0);
+  if (!confirm(`Correggo il compenso di ${employee.fullName} a ${fmtEur(salary)} annui (${fmtEur(rate)}/giorno) dal ${monthName(from).toLowerCase()}?\n\n` +
+    `Fatture ricalcolate: ${targets.length}. Differenza totale: ${fmtEur(tot)}.\nI valori precedenti restano registrati in ogni fattura.`)) return;
+
+  const status = fixEl("fixPayStatus");
+  setStatus(status, "Applico la correzione…");
+  fixEl("fixPayApply").disabled = true;
+
+  // 0) Copia dei dati precedenti, salvata PRIMA di modificare: serve per il ripristino
+  const histNow = await supabaseClient.from("employee_rate_history")
+    .select("employee_id, valid_from, pay_type, daily_rate, annual_salary").eq("employee_id", empId);
+  const snap = {
+    at: new Date().toISOString(), by: state.profile?.id || null, from, salary, rate,
+    prev_pay: { pay_type: old.pay_type || "daily", daily_rate: Number(old.daily_rate) || 0, annual_salary: Number(old.annual_salary) || 0 },
+    prev_history: histNow.error ? null : histNow.data,
+    invoices: targets.map(({ v }) => ({ id: v.id, month: v.month, amount: Number(v.amount), daily_rate: Number(v.daily_rate), details: v.details || {} })),
+    total_diff: Math.round(tot * 100) / 100
+  };
+  const log = await fixLogLoad(empId);
+  if (log.error) { fixEl("fixPayApply").disabled = false; return setStatus(status, `Impossibile salvare la copia per il ripristino (${log.error}). Nessuna modifica fatta.`, "error"); }
+  const saved = await fixLogSave(empId, [snap, ...log.list]);
+  if (saved) { fixEl("fixPayApply").disabled = false; return setStatus(status, `Impossibile salvare la copia per il ripristino (${saved}). Nessuna modifica fatta.`, "error"); }
+
+  // 1) Compenso attuale nella scheda
+  const payRow = payType === "fixed" ? { annual_salary: salary, daily_rate: rate } : { daily_rate: rate, annual_salary: salary };
+  const up = await supabaseClient.from("employee_pay").update({ ...payRow, updated_at: new Date().toISOString() }).eq("employee_id", empId);
+  if (up.error) { fixEl("fixPayApply").disabled = false; return setStatus(status, payTableError(up.error), "error"); }
+
+  // 2) Storico compensi: la voce corretta vale dal mese scelto e sostituisce quelle successive
+  const validFrom = `${from}-01`;
+  const hist = state.rateHistory[empId] || [];
+  const newRows = [];
+  const contractStart = old.contract_start || "2000-01-01";
+  if (!hist.length && validFrom > contractStart) newRows.push({ employee_id: empId, valid_from: contractStart,
+    pay_type: old.pay_type || "daily", daily_rate: Number(old.daily_rate) || 0, annual_salary: Number(old.annual_salary) || 0 });
+  newRows.push({ employee_id: empId, valid_from: validFrom, pay_type: payType, daily_rate: rate, annual_salary: salary });
+  const later = hist.filter((h) => h.valid_from > validFrom).map((h) => h.valid_from);
+  if (later.length) {
+    const del = await supabaseClient.from("employee_rate_history").delete().eq("employee_id", empId).in("valid_from", later);
+    if (del.error) return setStatus(status, `Compenso aggiornato, ma storico non corretto: ${del.error.message}`, "error");
+  }
+  const h = await supabaseClient.from("employee_rate_history").upsert(newRows, { onConflict: "employee_id,valid_from" });
+  if (h.error) return setStatus(status, `Compenso aggiornato, ma storico non corretto: ${h.error.message}`, "error");
+
+  // 3) Fatture validate: nuovo importo, con traccia della correzione
+  const at = snap.at;
+  let done = 0;
+  for (const { v, c } of targets) {
+    const d = { ...(v.details || {}) };
+    d.corrections = [...(Array.isArray(d.corrections) ? d.corrections : []), {
+      at, by: state.profile?.id || null, reason: "Correzione compenso",
+      old_amount: Number(v.amount), old_daily_rate: Number(v.daily_rate), old_base: d.base ?? null,
+      new_amount: c.amount, new_daily_rate: rate, new_base: c.base
+    }];
+    d.base = c.base;
+    const res = await supabaseClient.from("payslip_validations")
+      .update({ amount: c.amount, daily_rate: rate, details: d }).eq("id", v.id);
+    if (res.error) return setStatus(status, `Corrette ${done} fatture su ${targets.length}, poi errore: ${res.error.message}`, "error");
+    done++;
+  }
+
+  setStatus(status, `Correzione applicata: compenso aggiornato e ${done} fattur${done === 1 ? "a ricalcolata" : "e ricalcolate"} (differenza ${fmtEur(tot)}).`, "success");
+  await loadRateHistory(empId);
+  await refreshData();
+  await openFixPay();
+}
+
+function wireFixPay() {
+  const toggle = fixEl("fixPayToggle");
+  if (!toggle) return;
+  toggle.addEventListener("click", () => {
+    if (fixEl("fixPayPanel").classList.contains("hidden")) { fixEl("fixPayFrom").value = ""; openFixPay(); }
+    else resetFixPay();
+  });
+  fixEl("fixPayCancel").addEventListener("click", resetFixPay);
+  fixEl("fixPaySalary").addEventListener("input", () => {
+    const { rate } = fixPayNewValues();
+    fixEl("fixPayRate").value = rate ? rate.toFixed(2) : "";
+    renderFixPreview();
+  });
+  fixEl("fixPayRate").addEventListener("input", () => {
+    const r = Number(fixEl("fixPayRate").value) || 0;
+    fixEl("fixPaySalary").value = r ? annualFromRate(r).toFixed(2) : "";
+    renderFixPreview();
+  });
+  fixEl("fixPayFrom").addEventListener("change", renderFixPreview);
+  fixEl("fixPayApply").addEventListener("click", applyFixPay);
+  fixEl("fixPayLog").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-fix-undo]");
+    if (b) undoFixPay(b.dataset.fixUndo);
+  });
+}
+
+// Registro correzioni (app_settings, chiave pay_fix:<id dipendente>), più recente per prima
+async function fixLogLoad(empId) {
+  const { data, error } = await supabaseClient.from("app_settings").select("value").eq("key", `pay_fix:${empId}`).maybeSingle();
+  if (error) return { error: error.message, list: [] };
+  return { list: Array.isArray(data?.value) ? data.value : [] };
+}
+
+async function fixLogSave(empId, list) {
+  const { error } = await supabaseClient.from("app_settings").upsert({
+    key: `pay_fix:${empId}`, value: list, updated_at: new Date().toISOString(), updated_by: state.profile?.id || null
+  });
+  return error ? error.message : null;
+}
+
+async function renderFixLog() {
+  const box = fixEl("fixPayLog");
+  if (!box) return;
+  const empId = state.selectedEmployeeId;
+  const { list, error } = await fixLogLoad(empId);
+  if (empId !== state.selectedEmployeeId) return;
+  if (error || !list.length) { box.innerHTML = ""; return; }
+  const latestActive = list.find((c) => !c.undone_at);
+  box.innerHTML = `<h4 class="fix-log-title">Correzioni fatte</h4><ul class="fix-log">${list.map((c) => {
+    const who = getEmployeeById(c.by)?.fullName || "";
+    const what = `${fmtEur(c.prev_pay?.annual_salary)} → <strong>${fmtEur(c.salary)}</strong> annui dal ${escapeHtml(monthName(c.from).toLowerCase())}, ` +
+      `${c.invoices.length} fattur${c.invoices.length === 1 ? "a" : "e"} (${c.total_diff > 0 ? "+" : ""}${fmtEur(c.total_diff)})`;
+    const when = `${formatDate(c.at)}${who ? ` · ${escapeHtml(who)}` : ""}`;
+    const action = c.undone_at
+      ? `<span class="metric-detail">Ripristinata il ${formatDate(c.undone_at)}</span>`
+      : c === latestActive
+        ? `<button type="button" class="ghost-button small-button" data-fix-undo="${escapeHtml(c.at)}">Ripristina dati precedenti</button>`
+        : `<span class="metric-detail">Ripristina prima quelle più recenti</span>`;
+    return `<li${c.undone_at ? ' class="fix-undone"' : ""}><div>${what}<br><span class="metric-detail">${when}</span></div>${action}</li>`;
+  }).join("")}</ul>`;
+}
+
+async function undoFixPay(at) {
+  const empId = state.selectedEmployeeId;
+  const employee = getEmployeeById(empId);
+  const status = fixEl("fixPayStatus");
+  const { list, error } = await fixLogLoad(empId);
+  if (error) return setStatus(status, error, "error");
+  const c = list.find((x) => x.at === at && !x.undone_at);
+  if (!c || c !== list.find((x) => !x.undone_at)) return setStatus(status, "Si può ripristinare solo la correzione attiva più recente.", "error");
+  if (!confirm(`Ripristino i dati di ${employee?.fullName || "questo dipendente"} com'erano prima della correzione del ${formatDate(c.at)}?\n\n` +
+    `Compenso: torna a ${fmtEur(c.prev_pay.annual_salary)} annui.\nFatture: ${c.invoices.length} tornano agli importi precedenti.`)) return;
+
+  setStatus(status, "Ripristino in corso…");
+  const up = await supabaseClient.from("employee_pay").update({ ...c.prev_pay, updated_at: new Date().toISOString() }).eq("employee_id", empId);
+  if (up.error) return setStatus(status, up.error.message, "error");
+
+  if (Array.isArray(c.prev_history)) {
+    const del = await supabaseClient.from("employee_rate_history").delete().eq("employee_id", empId);
+    if (del.error) return setStatus(status, `Compenso ripristinato, storico no: ${del.error.message}`, "error");
+    if (c.prev_history.length) {
+      const ins = await supabaseClient.from("employee_rate_history").insert(c.prev_history);
+      if (ins.error) return setStatus(status, `Compenso ripristinato, storico no: ${ins.error.message}`, "error");
+    }
+  }
+
+  let done = 0;
+  for (const inv of c.invoices) {
+    const res = await supabaseClient.from("payslip_validations")
+      .update({ amount: inv.amount, daily_rate: inv.daily_rate, details: inv.details }).eq("id", inv.id);
+    if (res.error) return setStatus(status, `Ripristinate ${done} fatture su ${c.invoices.length}, poi errore: ${res.error.message}. Riprova.`, "error");
+    done++;
+  }
+
+  const err = await fixLogSave(empId, list.map((x) => x === c ? { ...x, undone_at: new Date().toISOString(), undone_by: state.profile?.id || null } : x));
+  setStatus(status, err ? `Dati ripristinati, ma registro non aggiornato: ${err}` : `Dati ripristinati: compenso e ${done} fattur${done === 1 ? "a" : "e"} come prima della correzione.`, err ? "error" : "success");
+  await loadRateHistory(empId);
+  await refreshData();
+  await openFixPay();
 }
