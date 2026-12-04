@@ -1001,13 +1001,7 @@ body.no-expenses .module-expenses { display: none !important; }
 .dir-table.hide-col-leave [data-col="leave"],
 .dir-table.hide-col-invoice [data-col="invoice"],
 .dir-table.hide-col-status [data-col="status"],
-.dir-table.hide-col-revenue [data-col="revenue"],
-.dir-table.hide-col-simcur [data-col="simcur"],
-.dir-table.hide-col-simann [data-col="simann"],
-.dir-table.hide-col-simday [data-col="simday"],
-.dir-table.hide-col-simdiff [data-col="simdiff"] { display: none; }
-.dir-cols-group { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin-top: 4px; padding-top: 6px; border-top: 1px solid var(--line); }
-.sim-rev { font-weight: 700; color: var(--warning); }
+.dir-table.hide-col-revenue [data-col="revenue"] { display: none; }
 .dir-rev-period { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-size: 0.85rem; color: var(--muted); }
 .dir-toolbar .dir-rev-period select { min-width: 0; }
 .dir-hide-cell { width: 1%; text-align: right; }
@@ -1016,25 +1010,3 @@ body.no-expenses .module-expenses { display: none !important; }
 .dir-hide-btn:hover { color: var(--ink); border-color: var(--line-strong); }
 .dir-table tbody tr.dir-row-hidden td:not(.dir-hide-cell) { opacity: 0.45; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-
-/* Simula compensi (pagina Dipendenti) */
-.dir-table:not(.sim-on) .sim-col { display: none; }
-.dir-table.sim-on { min-width: 1180px; }
-.sim-col { background: color-mix(in srgb, var(--accent) 5%, transparent); }
-.sim-input { width: 120px; text-align: right; padding: 6px 8px; }
-.sim-up { color: var(--success); }
-.sim-down { color: var(--danger); }
-.dir-sim-panel { padding: 14px 16px; border-bottom: 1px solid var(--line); background: var(--surface-2); display: grid; gap: 12px; }
-.dir-sim-controls { display: grid; gap: 6px; }
-.dir-sim-controls > .muted { font-size: 0.85rem; }
-.dir-sim-bulk { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
-.dir-sim-bulk label { display: inline-flex; align-items: center; gap: 6px; font-size: 0.85rem; }
-.dir-sim-bulk input { width: 90px; }
-.dir-sim-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
-
-/* Scenario simulato attivo */
-.scenario-banner { position: sticky; top: 0; z-index: 60; display: flex; gap: 12px; align-items: center; justify-content: space-between;
-  flex-wrap: wrap; padding: 10px 20px; background: var(--warning-soft); border-bottom: 2px solid var(--warning); color: var(--ink); font-size: 0.88rem; }
-.scenario-banner .primary-button { white-space: nowrap; }
-body.scenario-on .dir-table [data-col="pay"],
-body.scenario-on .dir-table [data-col="invoice"] { background: var(--warning-soft); }
