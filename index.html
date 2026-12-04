@@ -421,6 +421,11 @@
                     <label class="checkbox-line"><input type="checkbox" data-dir-col="invoice" checked /> <span>Fattura del mese</span></label>
                     <label class="checkbox-line"><input type="checkbox" data-dir-col="status" checked /> <span>Stato</span></label>
                     <label class="checkbox-line"><input type="checkbox" data-dir-col="revenue" checked /> <span>Fatturato</span></label>
+                    <span class="dir-cols-group">Simulazione</span>
+                    <label class="checkbox-line"><input type="checkbox" data-dir-col="simcur" checked /> <span>Annuo attuale</span></label>
+                    <label class="checkbox-line"><input type="checkbox" data-dir-col="simann" checked /> <span>Annuo simulato</span></label>
+                    <label class="checkbox-line"><input type="checkbox" data-dir-col="simday" checked /> <span>Giornaliero simulato</span></label>
+                    <label class="checkbox-line"><input type="checkbox" data-dir-col="simdiff" checked /> <span>Differenza annua</span></label>
                   </div>
                 </details>
                 <label class="dir-rev-period" title="Periodo della colonna Fatturato: ultimi mesi chiusi oppure ultime fatture validate">
@@ -475,10 +480,10 @@
                       <th class="num" data-col="invoice" id="dirMonthHead">Fattura del mese</th>
                       <th data-col="status">Stato</th>
                       <th class="num" data-col="revenue" id="dirRevHead">Fatturato 12 mesi</th>
-                      <th class="num sim-col">Annuo attuale</th>
-                      <th class="num sim-col">Annuo simulato</th>
-                      <th class="num sim-col">Giornaliero simulato</th>
-                      <th class="num sim-col">Differenza annua</th>
+                      <th class="num sim-col" data-col="simcur">Annuo attuale</th>
+                      <th class="num sim-col" data-col="simann">Annuo simulato</th>
+                      <th class="num sim-col" data-col="simday">Giornaliero simulato</th>
+                      <th class="num sim-col" data-col="simdiff">Differenza annua</th>
                       <th class="dir-hide-cell"><span class="sr-only">Nascondi</span></th>
                     </tr>
                   </thead>
