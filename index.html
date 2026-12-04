@@ -438,7 +438,23 @@
                 <label class="checkbox-line dir-show-hidden hidden" id="dirShowHiddenWrap">
                   <input type="checkbox" id="dirShowHidden" /> <span id="dirShowHiddenLabel">Mostra nascosti</span>
                 </label>
+                <button type="button" class="ghost-button" id="dirSimToggle" aria-pressed="false">Simula compensi</button>
                 <span class="muted" id="dirCount"></span>
+              </div>
+              <div class="dir-sim-panel hidden" id="dirSimPanel">
+                <div class="dir-sim-controls">
+                  <strong>Simulazione compensi</strong>
+                  <span class="muted">Scrivi un nuovo fatturato annuo o un nuovo giornaliero per riga (annuo = giornaliero × 228). Nulla viene salvato.</span>
+                  <div class="dir-sim-bulk">
+                    <label>Variazione a tutti i visibili
+                      <input type="number" id="dirSimPct" step="0.5" placeholder="es. 5" /> %
+                    </label>
+                    <button type="button" class="ghost-button" id="dirSimPctApply">Applica %</button>
+                    <button type="button" class="ghost-button" id="dirSimReset">Azzera simulazione</button>
+                    <button type="button" class="link-button" id="dirSimHide">Nascondi simulazione</button>
+                  </div>
+                </div>
+                <div class="dir-sim-summary" id="dirSimSummary"></div>
               </div>
               <div class="table-wrap">
                 <table class="dir-table" id="dirTable">
@@ -451,6 +467,10 @@
                       <th class="num" data-col="invoice" id="dirMonthHead">Fattura del mese</th>
                       <th data-col="status">Stato</th>
                       <th class="num" data-col="revenue" id="dirRevHead">Fatturato 12 mesi</th>
+                      <th class="num sim-col">Annuo attuale</th>
+                      <th class="num sim-col">Annuo simulato</th>
+                      <th class="num sim-col">Giornaliero simulato</th>
+                      <th class="num sim-col">Differenza annua</th>
                       <th class="dir-hide-cell"><span class="sr-only">Nascondi</span></th>
                     </tr>
                   </thead>
@@ -529,43 +549,6 @@
                     <input type="number" id="empSalary" min="0" step="0.01" readonly tabindex="-1" />
                     <small class="metric-detail" id="empRateHint">Calcolato: daily rate × 228 giorni</small>
                   </label>
-                  <div class="full-width sim-wrap">
-                    <button type="button" class="ghost-button" id="simToggle">Simula compenso</button>
-                    <div class="sim-box hidden" id="simBox">
-                      <p class="muted sim-intro">Prova un fatturato annuo o un giornaliero diverso: l'altro valore si aggiorna da solo (annuo = giornaliero × 228). Non viene salvato nulla finché non premi «Applica» e poi «Salva scheda».</p>
-                      <div class="sim-inputs">
-                        <label>
-                          <span>Fatturato annuo simulato (€)</span>
-                          <input type="number" id="simAnnual" min="0" step="100" />
-                        </label>
-                        <label>
-                          <span>Giornaliero simulato (€)</span>
-                          <input type="number" id="simDaily" min="0" step="0.01" />
-                        </label>
-                        <div class="sim-quick">
-                          <span class="muted">Variazione rapida</span>
-                          <div>
-                            <button type="button" class="chip-button" data-sim-pct="-10">−10%</button>
-                            <button type="button" class="chip-button" data-sim-pct="-5">−5%</button>
-                            <button type="button" class="chip-button" data-sim-pct="5">+5%</button>
-                            <button type="button" class="chip-button" data-sim-pct="10">+10%</button>
-                            <button type="button" class="chip-button" data-sim-pct="20">+20%</button>
-                          </div>
-                        </div>
-                      </div>
-                      <div class="table-wrap">
-                        <table class="sim-table">
-                          <thead><tr><th></th><th class="num">Attuale</th><th class="num">Simulato</th><th class="num">Differenza</th></tr></thead>
-                          <tbody id="simBody"></tbody>
-                        </table>
-                      </div>
-                      <div class="sim-actions">
-                        <p class="status-message" id="simStatus"></p>
-                        <button type="button" class="ghost-button" id="simReset">Ripristina</button>
-                        <button type="button" class="primary-button" id="simApply">Applica alla scheda</button>
-                      </div>
-                    </div>
-                  </div>
                   <label>
                     <span>Quota ferie annua (gg)</span>
                     <input type="number" id="empQuota" min="0" max="365" />
