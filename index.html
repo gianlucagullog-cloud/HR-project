@@ -535,7 +535,8 @@
                       <p class="metric-detail">Per correggere un compenso inserito per errore: imposta il salario annuo corretto e da quale mese vale. Le fatture validate da quel mese vengono ricalcolate (rimborsi e voci extra restano invariati) e ogni correzione resta registrata. Puoi sempre ripristinare i dati precedenti dal registro qui sotto.</p>
                       <div class="fix-grid">
                         <label><span>Salario annuo corretto (€)</span><input type="number" id="fixPaySalary" min="0" step="0.01" /></label>
-                        <label><span>Daily rate risultante (€)</span><input type="number" id="fixPayRate" min="0" step="0.01" /></label>
+                        <label id="fixPayMonthlyBox" class="hidden"><span>Mensile corretto (€)</span><input type="number" id="fixPayMonthly" min="0" step="0.01" /></label>
+                        <label id="fixPayRateBox"><span>Daily rate risultante (€)</span><input type="number" id="fixPayRate" min="0" step="0.01" /></label>
                         <label><span>Vale dal mese</span><input type="month" id="fixPayFrom" /></label>
                       </div>
                       <div id="fixPayPreview"></div>
@@ -690,6 +691,7 @@
                   <select id="payItemKind">
                     <option value="Ferie pagate">Ferie non godute (liquidazione)</option>
                     <option value="Rimborso">Rimborso</option>
+                    <option value="Bonus">Bonus extra</option>
                   </select>
                 </label>
                 <label id="payItemDaysWrap">
@@ -699,6 +701,10 @@
                 <label id="payItemAmountWrap" class="hidden">
                   <span>Importo (€)</span>
                   <input type="number" id="payItemAmount" min="0" step="0.01" />
+                </label>
+                <label id="payItemRefWrap" class="hidden">
+                  <span>Mese di riferimento</span>
+                  <input type="month" id="payItemRef" />
                 </label>
                 <label class="grow">
                   <span>Descrizione</span>
