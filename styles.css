@@ -1037,3 +1037,10 @@ body.no-expenses .module-expenses { display: none !important; }
 
 /* Giorni extra fatturati */
 .extra-table tr.extra-over td { background: rgba(227, 38, 79, .06); }
+.extra-split { margin-bottom: 14px; }
+.extra-split-bar { display: flex; height: 12px; border-radius: 6px; overflow: hidden; background: rgba(127,127,127,.15); }
+.extra-split-legend { display: flex; gap: 18px; flex-wrap: wrap; margin-top: 8px; font-size: 13px; }
+.extra-split-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
+.sp-over { background: #e3264f; }
+.sp-unused { background: #f5a623; }
+.sp-bonus { background: #2bb673; }
