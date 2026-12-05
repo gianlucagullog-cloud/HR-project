@@ -331,6 +331,8 @@ function bindEvents() {
       state.activeView = button.dataset.viewTarget;
       if (state.activeView === "employees") openDirectory();
       if (state.activeView === "costs") renderCosts(true);
+      if (state.activeView === "bonus") renderBonusView(true);
+      if (state.activeView === "extradays") renderExtraDaysView(true);
       if (state.activeView === "mail") openMailing();
       if (MY_VIEWS.includes(state.activeView)) loadMyCard();
       syncViewUI();
@@ -372,6 +374,8 @@ function bindEvents() {
   document.getElementById("calDept")?.addEventListener("change", renderCalendar);
   document.getElementById("calIcs")?.addEventListener("click", exportIcs);
   document.getElementById("costYear")?.addEventListener("change", () => renderCosts(false));
+  document.getElementById("bonusYear")?.addEventListener("change", () => renderBonusView(false));
+  document.getElementById("extraYear")?.addEventListener("change", () => renderExtraDaysView(false));
   refs.halfDay?.addEventListener("change", updateWorkingDaysPreview);
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState !== "visible" || state.periodPreset === "custom") return;
@@ -1178,7 +1182,7 @@ function syncRoleUI() {
     refs.previewText.innerHTML = `<strong>Vista dipendente</strong> · stai vedendo il portale come lo vede ${self ? "un dipendente, con i tuoi dati" : `<strong>${escapeHtml(viewerProfile().fullName)}</strong>`}. Le richieste inviate sono reali${self ? "" : " e a suo nome"}.`;
   }
   const allowed = role === "admin"
-    ? ["dashboard", "approvals", "history", "team", "calendar", "costs", "employees", "users"]
+    ? ["dashboard", "approvals", "history", "team", "calendar", "costs", "bonus", "extradays", "employees", "users"]
     : ["request", "mycard", "history",
        ...(viewerProfile().invoicingEnabled !== false ? ["myinvoices"] : []),
        ...(viewerProfile().expensesEnabled !== false ? ["myexpenses"] : [])];
@@ -1997,9 +2001,9 @@ document.addEventListener("click", (e) => {
 
 async function loadBillingYear(year) {
   const [v, i] = await Promise.all([
-    supabaseClient.from("payslip_validations").select("employee_id, month, amount, sent_at")
+    supabaseClient.from("payslip_validations").select("employee_id, month, amount, sent_at, daily_rate, worked_days")
       .gte("month", `${year}-01-01`).lte("month", `${year}-12-01`),
-    supabaseClient.from("payslip_items").select("employee_id, month, kind, description, days, amount")
+    supabaseClient.from("payslip_items").select("employee_id, month, kind, description, days, amount, ref_month")
       .gte("month", `${year}-01-01`).lte("month", `${year}-12-01`)
   ]);
   state.billing[year] = { validations: v.error ? [] : v.data, items: i.error ? [] : i.data };
@@ -2498,6 +2502,7 @@ function bindEmployeeSheetEvents() {
   refs.empRate.addEventListener("input", syncSalaryField);
   refs.empSalary.addEventListener("input", syncSalaryField);
   refs.empPayType.addEventListener("change", syncSalaryField);
+  wireForecast();
   wireFixPay();
   refs.empIban.addEventListener("input", syncIbanHint);
   refs.empIban.addEventListener("blur", () => { refs.empIban.value = formatIban(refs.empIban.value); });
@@ -3603,6 +3608,7 @@ function renderPayslip(employee, pay) {
   [...refs.payItemForm.elements].forEach((el) => { el.disabled = Boolean(validation); });
 
   renderInvoiceHistory(employee, pay);
+  renderForecast(employee, pay);
 }
 
 function renderInvoiceFields(ps, validation) {
@@ -4963,4 +4969,297 @@ async function undoFixPay(at) {
   await loadRateHistory(empId);
   await refreshData();
   await openFixPay();
+}
+
+
+// ---------------------------------------------------------------------
+// PREVISIONE 2027-2029 (scheda dipendente): stima separata dai dati reali.
+// Salvata in app_settings, chiave forecast:<id dipendente>:
+// { "2027": { rate, months: { "01": { days, bonus } } }, ... }
+// ---------------------------------------------------------------------
+const FC_YEARS = [2027, 2028, 2029];
+const fc = { year: 2027, empId: null, data: {}, loaded: false, saveTimer: null };
+
+function fcEl(id) { return document.getElementById(id); }
+function fcMm(m) { return String(m).padStart(2, "0"); }
+
+function fcWorkable(year, m) {
+  const { start, end } = monthBounds(`${year}-${fcMm(m)}`);
+  return countWorkingDays(start, end);
+}
+
+function fcYearData(year, pay) {
+  const fixed = pay.payType === "fixed";
+  if (!fc.data[year]) {
+    const prev = fc.data[year - 1]?.rate;
+    fc.data[year] = { rate: prev != null ? prev : Math.round((fixed ? pay.annualSalary / 12 : pay.dailyRate) * 100) / 100, months: {} };
+  }
+  return fc.data[year];
+}
+
+function fcCompute(year, pay) {
+  const fixed = pay.payType === "fixed";
+  const yd = fcYearData(year, pay);
+  const rate = Number(yd.rate) || 0;
+  const rows = [];
+  for (let m = 1; m <= 12; m++) {
+    const md = yd.months[fcMm(m)] || {};
+    const workable = fcWorkable(year, m);
+    const days = md.days !== undefined && md.days !== "" && Number.isFinite(Number(md.days)) ? Number(md.days) : workable;
+    const bonus = Number(md.bonus) || 0;
+    const base = Math.round((fixed ? rate : days * rate) * 100) / 100;
+    rows.push({ m, workable, days, daysEdited: md.days !== undefined && md.days !== "", bonus, base, total: Math.round((base + bonus) * 100) / 100 });
+  }
+  const sum = (k) => Math.round(rows.reduce((s, r) => s + r[k], 0) * 100) / 100;
+  return { fixed, rate, rows, totWorkable: sum("workable"), totDays: sum("days"), totBase: sum("base"), totBonus: sum("bonus"), total: sum("total") };
+}
+
+async function fcLoad(empId) {
+  const { data, error } = await supabaseClient.from("app_settings").select("value").eq("key", `forecast:${empId}`).maybeSingle();
+  if (empId !== state.selectedEmployeeId) return false;
+  fc.data = !error && data?.value && typeof data.value === "object" ? data.value : {};
+  fc.empId = empId;
+  fc.loaded = true;
+  if (error) setStatus(fcEl("fcStatus"), `Previsione non caricata: ${error.message}`, "error");
+  return true;
+}
+
+function fcSaveSoon() {
+  clearTimeout(fc.saveTimer);
+  const empId = fc.empId;
+  const value = JSON.parse(JSON.stringify(fc.data));
+  setStatus(fcEl("fcStatus"), "Salvataggio…");
+  fc.saveTimer = setTimeout(async () => {
+    const { error } = await supabaseClient.from("app_settings").upsert({
+      key: `forecast:${empId}`, value, updated_at: new Date().toISOString(), updated_by: state.profile?.id || null
+    });
+    setStatus(fcEl("fcStatus"), error ? `Previsione non salvata: ${error.message}` : "Previsione salvata.", error ? "error" : "success");
+  }, 700);
+}
+
+async function renderForecast(employee, pay) {
+  const card = fcEl("forecastCard");
+  if (!card || !employee) return;
+  if (fc.empId !== employee.id || !fc.loaded) {
+    fc.loaded = false;
+    fcEl("fcBody").innerHTML = `<tr><td colspan="5" class="empty-state">Carico la previsione…</td></tr>`;
+    if (!(await fcLoad(employee.id))) return;
+  }
+  fcEl("fcEmpName").textContent = employee.fullName;
+  fcDraw(pay);
+}
+
+function fcDraw(pay) {
+  pay = pay || getPay(fc.empId);
+  const year = fc.year;
+  const r = fcCompute(year, pay);
+  document.querySelectorAll("#fcYears [data-fc-year]").forEach((b) =>
+    b.classList.toggle("is-active", Number(b.dataset.fcYear) === year));
+  fcEl("fcRateLabel").textContent = r.fixed ? `Mensile fisso ${year} (€)` : `Daily rate ${year} (€)`;
+  if (document.activeElement !== fcEl("fcRate")) fcEl("fcRate").value = r.rate ? r.rate.toFixed(2) : "";
+  fcEl("fcRateHint").textContent = r.fixed
+    ? `Annuo: ${fmtEur(r.rate * 12)} · attuale: ${fmtEur(pay.annualSalary / 12)}/mese`
+    : `Annuo: ${fmtEur(r.rate * ANNUAL_PAID_DAYS)} (× ${ANNUAL_PAID_DAYS}) · attuale: ${fmtEur(pay.dailyRate)}/giorno`;
+  fcEl("fcYearLbl").textContent = year;
+  fcEl("fcBody").innerHTML = r.rows.map((x) => `
+    <tr data-fc-m="${fcMm(x.m)}">
+      <td>${monthName(`${year}-${fcMm(x.m)}`)}</td>
+      <td class="num"><input type="number" class="fc-days${x.daysEdited ? " is-edited" : ""}" min="0" max="31" step="0.5"
+        value="${x.daysEdited ? x.days : ""}" placeholder="${x.workable}" ${r.fixed ? 'title="Compenso fisso: i giorni non cambiano l\'importo"' : ""} /> / ${x.workable}</td>
+      <td class="num">${fmtEur(x.base)}</td>
+      <td class="num"><input type="number" class="fc-bonus" min="0" step="0.01" value="${x.bonus || ""}" placeholder="0" /></td>
+      <td class="num"><strong>${fmtEur(x.total)}</strong></td>
+    </tr>`).join("");
+  fcEl("fcTotDays").textContent = `${fmtDays(r.totDays)} / ${fmtDays(r.totWorkable)}`;
+  fcEl("fcTotBase").textContent = fmtEur(r.totBase);
+  fcEl("fcTotBonus").textContent = fmtEur(r.totBonus);
+  fcEl("fcTot").textContent = fmtEur(r.total);
+
+  const all = FC_YEARS.map((y) => ({ y, c: fcCompute(y, pay) }));
+  const grand = all.reduce((s, x) => s + x.c.total, 0);
+  fcEl("fcSummary").innerHTML = `<div class="inv-kpis">${all.map((x) => `
+    <div class="metric-card${x.y === year ? " is-active" : ""}"><span class="metric-label">Previsione ${x.y}</span>
+      <strong class="metric-value">${fmtEur(x.c.total)}</strong>
+      <span class="metric-detail">${fmtEur(x.c.rate)}${x.c.fixed ? "/mese" : "/giorno"} · bonus ${fmtEur(x.c.totBonus)}</span></div>`).join("")}
+    <div class="metric-card"><span class="metric-label">Totale 2027–2029</span><strong class="metric-value">${fmtEur(grand)}</strong>
+      <span class="metric-detail">Media annua ${fmtEur(grand / FC_YEARS.length)}</span></div></div>`;
+}
+
+function wireForecast() {
+  const card = fcEl("forecastCard");
+  if (!card) return;
+  fcEl("fcYears").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-fc-year]");
+    if (!b) return;
+    fc.year = Number(b.dataset.fcYear);
+    setStatus(fcEl("fcStatus"), "");
+    fcDraw();
+  });
+  fcEl("fcRate").addEventListener("input", () => {
+    if (!fc.loaded) return;
+    const yd = fcYearData(fc.year, getPay(fc.empId));
+    yd.rate = Math.round((Number(fcEl("fcRate").value) || 0) * 100) / 100;
+    fcDraw(); fcSaveSoon();
+  });
+  fcEl("fcDaysPreset").addEventListener("change", (e) => {
+    const v = e.target.value;
+    e.target.value = "";
+    if (!v || !fc.loaded) return;
+    const yd = fcYearData(fc.year, getPay(fc.empId));
+    for (let m = 1; m <= 12; m++) {
+      const md = (yd.months[fcMm(m)] ||= {});
+      const w = fcWorkable(fc.year, m);
+      if (v === "all" || v === "clear") delete md.days;
+      else md.days = Math.max(w - (v === "m1" ? 1 : 2), 0);
+    }
+    fcDraw(); fcSaveSoon();
+  });
+  fcEl("fcBody").addEventListener("change", (e) => {
+    const tr = e.target.closest("[data-fc-m]");
+    if (!tr || !fc.loaded) return;
+    const yd = fcYearData(fc.year, getPay(fc.empId));
+    const md = (yd.months[tr.dataset.fcM] ||= {});
+    if (e.target.classList.contains("fc-days")) {
+      const raw = e.target.value.trim();
+      if (raw === "") delete md.days; else md.days = Math.max(Number(raw) || 0, 0);
+    } else if (e.target.classList.contains("fc-bonus")) {
+      const b = Math.round((Number(e.target.value) || 0) * 100) / 100;
+      if (b) md.bonus = b; else delete md.bonus;
+    } else return;
+    fcDraw(); fcSaveSoon();
+  });
+}
+
+
+// =====================================================================
+// BONUS FATTURATI e GIORNI EXTRA (admin)
+// =====================================================================
+function yearSelect(id) {
+  const sel = document.getElementById(id);
+  const thisYear = new Date().getFullYear();
+  if (!sel.options.length) {
+    sel.innerHTML = [thisYear - 1, thisYear, thisYear + 1].map((y) => `<option value="${y}" ${y === thisYear ? "selected" : ""}>${y}</option>`).join("");
+  }
+  return Number(sel.value) || thisYear;
+}
+
+function metricCards(list) {
+  return list.map(([l, v, d]) => `<article class="metric-card"><span class="metric-label">${l}</span><strong class="metric-value">${v}</strong><span class="metric-detail">${d}</span></article>`).join("");
+}
+
+async function renderBonusView(reload) {
+  const box = document.getElementById("bonusTable");
+  if (!box || state.profile?.role !== "admin") return;
+  const year = yearSelect("bonusYear");
+  if (reload || !state.billing[year]) { box.innerHTML = `<p class="muted">Caricamento…</p>`; await loadBillingYear(year); }
+  const b = state.billing[year];
+  const items = b.items.filter((i) => i.kind === "Bonus");
+  const months = Array.from({ length: 12 }, (_, i) => `${year}-${String(i + 1).padStart(2, "0")}`);
+  const short = (ym) => new Intl.DateTimeFormat("it-IT", { month: "short" }).format(new Date(`${ym}-01T12:00:00`));
+  const isValidated = (i) => b.validations.some((v) => v.employee_id === i.employee_id && v.month === i.month);
+  const sum = (arr) => Math.round(arr.reduce((s, i) => s + (Number(i.amount) || 0), 0) * 100) / 100;
+  const k = (v) => v ? fmtEur(v) : "–";
+
+  const emps = state.employees.slice().sort((a, c) => a.fullName.localeCompare(c.fullName, "it"));
+  const withBonus = emps.filter((e) => items.some((i) => i.employee_id === e.id));
+  const total = sum(items);
+  const validatedTot = sum(items.filter(isValidated));
+  document.getElementById("bonusMetrics").innerHTML = metricCards([
+    [`Bonus ${year}`, fmtEur(total), `${items.length} voc${items.length === 1 ? "e" : "i"}`],
+    ["In fatture validate", fmtEur(validatedTot), "già fatturati"],
+    ["In fatture da validare", fmtEur(total - validatedTot), "mesi non ancora validati"],
+    ["Dipendenti con bonus", String(withBonus.length), `su ${emps.length}`]
+  ]);
+
+  if (!items.length) { box.innerHTML = `<p class="muted">Nessun bonus extra nelle fatture del ${year}.</p>`; return; }
+  const rows = withBonus.map((e) => {
+    const mine = items.filter((i) => i.employee_id === e.id);
+    return `<tr><td>${escapeHtml(e.fullName)}<span class="dir-sub">${escapeHtml(getPay(e.id).department || "")}</span></td>
+      ${months.map((ym) => `<td class="num">${k(sum(mine.filter((i) => i.month.slice(0, 7) === ym)))}</td>`).join("")}
+      <td class="num"><strong>${fmtEur(sum(mine))}</strong></td></tr>`;
+  }).join("");
+  const detail = items.slice().sort((a, c) => a.month.localeCompare(c.month)).map((i) => {
+    const e = getEmployeeById(i.employee_id);
+    return `<tr><td>${escapeHtml(e?.fullName || "")}</td><td>${monthName(i.month.slice(0, 7))}</td>
+      <td>${i.ref_month ? monthName(i.ref_month.slice(0, 7)) : "–"}</td><td>${escapeHtml(i.description || "")}</td>
+      <td class="num">${fmtEur(i.amount)}</td><td>${isValidated(i) ? `<span class="badge Approved">Validato</span>` : `<span class="badge Pending">Da validare</span>`}</td></tr>`;
+  }).join("");
+  box.innerHTML = `
+    <div class="cal-scroll"><table class="cost-table">
+      <thead><tr><th>Dipendente</th>${months.map((ym) => `<th class="num">${short(ym)}</th>`).join("")}<th class="num">Totale ${year}</th></tr></thead>
+      <tbody>${rows}</tbody>
+      <tfoot><tr><td>Totale</td>${months.map((ym) => `<td class="num">${k(sum(items.filter((i) => i.month.slice(0, 7) === ym)))}</td>`).join("")}<td class="num">${fmtEur(total)}</td></tr></tfoot>
+    </table></div>
+    <h3 class="cost-sub">Dettaglio</h3>
+    <div class="cal-scroll"><table class="cost-table">
+      <thead><tr><th>Dipendente</th><th>Mese fattura</th><th>Mese di riferimento</th><th>Descrizione</th><th class="num">Importo</th><th>Stato</th></tr></thead>
+      <tbody>${detail}</tbody></table></div>`;
+}
+
+// Giorni extra = giorni fatturati − (giorni lavorabili − ferie spettanti pro quota),
+// sui mesi conteggiati (validati o con giorni lavorati inseriti a mano).
+// Ferie godute e giorni oltre i lavorabili sono calcolati mese per mese.
+function extraDaysFor(employee, year) {
+  const pay = getPay(employee.id);
+  const b = state.billing[year] || { validations: [] };
+  const quota = employee.annualQuota ?? DEFAULT_QUOTA;
+  let months = 0, workable = 0, worked = 0, taken = 0, overWorkable = 0, rateDays = 0, rateAmt = 0;
+  for (let m = 1; m <= 12; m++) {
+    const ym = `${year}-${String(m).padStart(2, "0")}`;
+    const d = monthDaysInfo(employee.id, pay, ym);
+    if (!d.counted || d.calcWorkable === 0 && !d.workableEdited) continue;
+    months += 1; workable += d.workable; worked += d.worked;
+    taken += Math.max(d.workable - d.worked, 0); overWorkable += Math.max(d.worked - d.workable, 0);
+    const v = b.validations.find((x) => x.employee_id === employee.id && x.month.slice(0, 7) === ym);
+    const rate = v && Number(v.daily_rate) ? Number(v.daily_rate) : payAt(employee.id, pay, ym).dailyRate;
+    rateDays += d.worked; rateAmt += d.worked * rate;
+  }
+  const entitled = Math.round(((quota * months) / 12) * 2) / 2;
+  const unused = Math.max(entitled - taken, 0);
+  const extra = Math.max(worked - (workable - entitled), 0);
+  const avgRate = rateDays ? rateAmt / rateDays : pay.dailyRate;
+  return { pay, fixed: pay.payType === "fixed", quota, months, workable, worked, entitled, taken, unused, overWorkable,
+    extra, avgRate, value: Math.round(extra * avgRate * 100) / 100, unusedValue: Math.round(unused * avgRate * 100) / 100,
+    overValue: Math.round(overWorkable * avgRate * 100) / 100, excessLeave: Math.max(taken - entitled, 0) };
+}
+
+async function renderExtraDaysView(reload) {
+  const box = document.getElementById("extraTable");
+  if (!box || state.profile?.role !== "admin") return;
+  const year = yearSelect("extraYear");
+  if (reload || !state.billing[year]) {
+    box.innerHTML = `<p class="muted">Caricamento…</p>`;
+    await Promise.all([loadBillingYear(year), loadMonthDays()]);
+  }
+  const emps = state.employees.slice().sort((a, c) => a.fullName.localeCompare(c.fullName, "it"));
+  const rows = emps.map((e) => ({ e, x: extraDaysFor(e, year) })).filter((r) => r.x.months > 0);
+  const daily = rows.filter((r) => !r.x.fixed);
+  const totValue = daily.reduce((s, r) => s + r.x.value, 0);
+  const totDays = daily.reduce((s, r) => s + r.x.extra, 0);
+  const totOver = daily.reduce((s, r) => s + r.x.overWorkable, 0);
+  document.getElementById("extraMetrics").innerHTML = metricCards([
+    [`Giorni extra ${year}`, fmtDays(totDays), "ferie non godute + oltre i lavorabili"],
+    ["Valore giorni extra", fmtEur(totValue), "giorni extra × tariffa media fatturata"],
+    ["Oltre i giorni lavorabili", fmtDays(totOver), `${daily.filter((r) => r.x.overWorkable > 0).length} dipendenti`],
+    ["Dipendenti con giorni extra", String(daily.filter((r) => r.x.extra > 0).length), `su ${daily.length} a daily rate`]
+  ]);
+  if (!rows.length) { box.innerHTML = `<p class="muted">Nessun mese validato nel ${year}.</p>`; return; }
+  const n = (v) => fmtDays(v);
+  box.innerHTML = `
+    <div class="cal-scroll"><table class="cost-table extra-table">
+      <thead><tr><th>Dipendente</th><th class="num">Mesi</th><th class="num">Lavorabili</th><th class="num">Fatturati</th>
+        <th class="num">Ferie spettanti</th><th class="num">Ferie godute</th><th class="num">Non godute</th>
+        <th class="num">Oltre i lavorabili</th><th class="num">Giorni extra</th><th class="num">Tariffa media</th><th class="num">Valore extra</th></tr></thead>
+      <tbody>${rows.map(({ e, x }) => x.fixed
+        ? `<tr><td>${escapeHtml(e.fullName)}</td><td class="num">${x.months}</td><td colspan="9" class="muted">Compenso fisso mensile: i giorni non cambiano l'importo fatturato.</td></tr>`
+        : `<tr${x.overWorkable > 0 ? ' class="extra-over"' : ""}><td>${escapeHtml(e.fullName)}<span class="dir-sub">quota ${n(x.quota)} gg/anno</span></td>
+          <td class="num">${x.months}</td><td class="num">${n(x.workable)}</td><td class="num">${n(x.worked)}</td>
+          <td class="num">${n(x.entitled)}</td><td class="num">${n(x.taken)}${x.excessLeave > 0 ? `<span class="dir-sub">+${n(x.excessLeave)} oltre spettanza</span>` : ""}</td>
+          <td class="num">${n(x.unused)}<span class="dir-sub">${fmtEur(x.unusedValue)}</span></td>
+          <td class="num">${x.overWorkable > 0 ? `<strong>${n(x.overWorkable)}</strong><span class="dir-sub">${fmtEur(x.overValue)}</span>` : "–"}</td>
+          <td class="num"><strong>${n(x.extra)}</strong></td><td class="num">${fmtEur(x.avgRate)}</td>
+          <td class="num"><strong>${fmtEur(x.value)}</strong></td></tr>`).join("")}</tbody>
+      <tfoot><tr><td>Totale</td><td></td><td></td><td></td><td></td><td></td><td></td><td class="num">${n(totOver)}</td><td class="num">${n(totDays)}</td><td></td><td class="num">${fmtEur(totValue)}</td></tr></tfoot>
+    </table></div>
+    <p class="muted cost-note">Calcolo sui mesi del ${year} con fattura validata (o giorni lavorati inseriti a mano). Ferie spettanti = quota annua × mesi / 12. Ferie godute = lavorabili − fatturati, mese per mese. Giorni extra = fatturati − (lavorabili − ferie spettanti): comprende le ferie non godute e i giorni fatturati oltre i lavorabili. Valore = giorni extra × tariffa media delle fatture del periodo.</p>`;
 }
