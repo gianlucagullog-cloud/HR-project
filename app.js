@@ -197,6 +197,8 @@ const refs = {
   payDaysDetail: el("payDaysDetail"),
   payItemForm: el("payItemForm"),
   payItemKind: el("payItemKind"),
+  payItemRefWrap: el("payItemRefWrap"),
+  payItemRef: el("payItemRef"),
   payItemDays: el("payItemDays"),
   payItemDaysWrap: el("payItemDaysWrap"),
   payItemAmount: el("payItemAmount"),
@@ -3534,7 +3536,7 @@ function renderPayslip(employee, pay) {
   ps.items.forEach((i) => {
     rows.push(`
       <tr>
-        <td><span class="badge ${i.kind === "Rimborso" ? "neutral" : "Approved"}">${i.kind === "Ferie pagate" ? "Ferie liquidate" : escapeHtml(i.kind)}</span>
+        <td><span class="badge ${i.kind === "Rimborso" ? "neutral" : "Approved"}">${i.kind === "Ferie pagate" ? "Ferie liquidate" : i.kind === "Bonus" ? "Bonus extra" : escapeHtml(i.kind)}</span>
             ${i.description ? `<span class="muted"> ${escapeHtml(i.description)}</span>` : ""}</td>
         <td class="num">${i.days != null ? fmtDays(i.days) : ""}</td>
         <td class="num">${i.days != null && Number(i.days) ? fmtEur(i.amount / i.days) : ""}</td>
@@ -3629,8 +3631,15 @@ function renderInvoiceFields(ps, validation) {
 
 function syncPayItemForm() {
   const isFerie = refs.payItemKind.value === "Ferie pagate";
+  const isBonus = refs.payItemKind.value === "Bonus";
   refs.payItemDaysWrap.classList.toggle("hidden", !isFerie);
   refs.payItemAmountWrap.classList.toggle("hidden", isFerie);
+  refs.payItemRefWrap?.classList.toggle("hidden", !isBonus);
+  if (isBonus) {
+    if (refs.payItemRef && !refs.payItemRef.value) refs.payItemRef.value = state.payMonth || currentYm();
+    if (refs.payItemDesc.value === "Rimborso spese") refs.payItemDesc.value = "";
+    return;
+  }
   // Rimborso: propone il totale ancora da rimborsare
   if (!isFerie && state.selectedEmployeeId && !refs.payItemAmount.value) {
     const due = expenseBalance(state.selectedEmployeeId, state.payItemsAll).due;
@@ -3949,7 +3958,16 @@ async function addPayItem(event) {
 
   let days = null;
   let amount;
-  if (kind === "Ferie pagate") {
+  let refMonth = null;
+  let description = refs.payItemDesc.value.trim();
+  if (kind === "Bonus") {
+    amount = Math.round((Number(refs.payItemAmount.value) || 0) * 100) / 100;
+    if (!(amount > 0)) return setStatus(refs.payStatus, "Inserisci l'importo del bonus.", "error");
+    const ref = refs.payItemRef?.value || "";
+    if (!/^\d{4}-\d{2}$/.test(ref)) return setStatus(refs.payStatus, "Scegli il mese di riferimento del bonus.", "error");
+    refMonth = `${ref}-01`;
+    description = `${description || "Bonus"} (rif. ${monthName(ref).toLowerCase()})`;
+  } else if (kind === "Ferie pagate") {
     const rate = state.lastPayslip?.ps.rate || 0;
     days = Number(refs.payItemDays.value);
     if (!days) return setStatus(refs.payStatus, "Inserisci i giorni di ferie non godute da liquidare.", "error");
@@ -3964,9 +3982,10 @@ async function addPayItem(event) {
     employee_id: employee.id,
     month: monthBounds(state.payMonth).start,
     kind,
-    description: refs.payItemDesc.value.trim(),
+    description,
     days,
-    amount
+    amount,
+    ...(refMonth ? { ref_month: refMonth } : {})
   });
   if (error) return setStatus(refs.payStatus, payTableError(error), "error");
 
@@ -4052,7 +4071,7 @@ function invoiceLines(v) {
   if (d.pay_type === "fixed") {
     const lines = [{ desc: "Compenso fisso mensile", days: null, rate: null, amount: Number(d.base) || 0 }];
     (d.items || []).forEach((i) => lines.push({
-      desc: (i.kind === "Ferie pagate" ? "Ferie non godute (liquidazione)" : i.kind) +
+      desc: (i.kind === "Ferie pagate" ? "Ferie non godute (liquidazione)" : i.kind === "Bonus" ? "Bonus extra" : i.kind) +
             (i.description ? ` - ${i.description}` : ""),
       days: i.days != null ? Number(i.days) : null,
       rate: i.days ? Number(i.amount) / Number(i.days) : null,
@@ -4067,7 +4086,7 @@ function invoiceLines(v) {
     amount: d.base != null ? Number(d.base) : (Number(v.worked_days) || 0) * rate
   }];
   (d.items || []).forEach((i) => lines.push({
-    desc: (i.kind === "Ferie pagate" ? "Ferie non godute (liquidazione)" : i.kind) +
+    desc: (i.kind === "Ferie pagate" ? "Ferie non godute (liquidazione)" : i.kind === "Bonus" ? "Bonus extra" : i.kind) +
           (i.description ? ` - ${i.description}` : ""),
     days: i.days != null ? Number(i.days) : null,
     rate: i.days ? Number(i.amount) / Number(i.days) : null,
@@ -4681,6 +4700,10 @@ async function openFixPay() {
   fixEl("fixPayPanel").classList.remove("hidden");
   fixEl("fixPaySalary").value = pay.annualSalary ? pay.annualSalary.toFixed(2) : "";
   fixEl("fixPayRate").value = pay.dailyRate ? pay.dailyRate.toFixed(2) : "";
+  const fixedPay = fixPayPayType() === "fixed";
+  fixEl("fixPayMonthlyBox").classList.toggle("hidden", !fixedPay);
+  fixEl("fixPayRateBox").classList.toggle("hidden", fixedPay);
+  fixEl("fixPayMonthly").value = pay.annualSalary ? (pay.annualSalary / 12).toFixed(2) : "";
   setStatus(fixEl("fixPayStatus"), "Carico le fatture validate…");
   const { data, error } = await supabaseClient.from("payslip_validations")
     .select("id, month, amount, daily_rate, worked_days, bonus_amount, details, sent_at")
@@ -4697,7 +4720,8 @@ async function openFixPay() {
 function fixPayNewValues() {
   const salary = Math.round((Number(fixEl("fixPaySalary").value) || 0) * 100) / 100;
   const rate = Math.round((salary / ANNUAL_PAID_DAYS) * 100) / 100;
-  return { salary, rate };
+  const monthly = Math.round((salary / 12) * 100) / 100;
+  return { salary, rate, monthly };
 }
 
 function fixPayCompute(v, salary, rate, payType) {
@@ -4753,13 +4777,14 @@ async function applyFixPay() {
   const employee = getEmployeeById(empId);
   const old = state.payData[empId];
   if (!employee || !old) return;
-  const { salary, rate } = fixPayNewValues();
+  const { salary, rate, monthly } = fixPayNewValues();
   const from = fixEl("fixPayFrom").value;
   if (!(salary > 0) || !from) return;
   const payType = fixPayPayType();
   const targets = fixPayTargets().map((v) => ({ v, c: fixPayCompute(v, salary, rate, payType) })).filter((x) => x.c.diff || Number(x.v.daily_rate) !== rate);
   const tot = targets.reduce((s, x) => s + x.c.diff, 0);
-  if (!confirm(`Correggo il compenso di ${employee.fullName} a ${fmtEur(salary)} annui (${fmtEur(rate)}/giorno) dal ${monthName(from).toLowerCase()}?\n\n` +
+  const payLabel = fixPayPayType() === "fixed" ? `${fmtEur(monthly)} al mese (${fmtEur(salary)} annui)` : `${fmtEur(salary)} annui (${fmtEur(rate)}/giorno)`;
+  if (!confirm(`Correggo il compenso di ${employee.fullName} a ${payLabel} dal ${monthName(from).toLowerCase()}?\n\n` +
     `Fatture ricalcolate: ${targets.length}. Differenza totale: ${fmtEur(tot)}.\nI valori precedenti restano registrati in ogni fattura.`)) return;
 
   const status = fixEl("fixPayStatus");
@@ -4836,11 +4861,21 @@ function wireFixPay() {
   fixEl("fixPaySalary").addEventListener("input", () => {
     const { rate } = fixPayNewValues();
     fixEl("fixPayRate").value = rate ? rate.toFixed(2) : "";
+    const { monthly } = fixPayNewValues();
+    fixEl("fixPayMonthly").value = monthly ? monthly.toFixed(2) : "";
+    renderFixPreview();
+  });
+  fixEl("fixPayMonthly").addEventListener("input", () => {
+    const m = Number(fixEl("fixPayMonthly").value) || 0;
+    const salary = Math.round(m * 12 * 100) / 100;
+    fixEl("fixPaySalary").value = salary ? salary.toFixed(2) : "";
+    fixEl("fixPayRate").value = salary ? (salary / ANNUAL_PAID_DAYS).toFixed(2) : "";
     renderFixPreview();
   });
   fixEl("fixPayRate").addEventListener("input", () => {
     const r = Number(fixEl("fixPayRate").value) || 0;
     fixEl("fixPaySalary").value = r ? annualFromRate(r).toFixed(2) : "";
+    fixEl("fixPayMonthly").value = r ? (annualFromRate(r) / 12).toFixed(2) : "";
     renderFixPreview();
   });
   fixEl("fixPayFrom").addEventListener("change", renderFixPreview);
@@ -4875,7 +4910,11 @@ async function renderFixLog() {
   const latestActive = list.find((c) => !c.undone_at);
   box.innerHTML = `<h4 class="fix-log-title">Correzioni fatte</h4><ul class="fix-log">${list.map((c) => {
     const who = getEmployeeById(c.by)?.fullName || "";
-    const what = `${fmtEur(c.prev_pay?.annual_salary)} → <strong>${fmtEur(c.salary)}</strong> annui dal ${escapeHtml(monthName(c.from).toLowerCase())}, ` +
+    const isFixed = c.prev_pay?.pay_type === "fixed";
+    const what = (isFixed
+      ? `${fmtEur((Number(c.prev_pay?.annual_salary) || 0) / 12)} → <strong>${fmtEur(c.salary / 12)}</strong> al mese dal`
+      : `${fmtEur(c.prev_pay?.annual_salary)} → <strong>${fmtEur(c.salary)}</strong> annui dal`) +
+      ` ${escapeHtml(monthName(c.from).toLowerCase())}, ` +
       `${c.invoices.length} fattur${c.invoices.length === 1 ? "a" : "e"} (${c.total_diff > 0 ? "+" : ""}${fmtEur(c.total_diff)})`;
     const when = `${formatDate(c.at)}${who ? ` · ${escapeHtml(who)}` : ""}`;
     const action = c.undone_at
@@ -4896,7 +4935,7 @@ async function undoFixPay(at) {
   const c = list.find((x) => x.at === at && !x.undone_at);
   if (!c || c !== list.find((x) => !x.undone_at)) return setStatus(status, "Si può ripristinare solo la correzione attiva più recente.", "error");
   if (!confirm(`Ripristino i dati di ${employee?.fullName || "questo dipendente"} com'erano prima della correzione del ${formatDate(c.at)}?\n\n` +
-    `Compenso: torna a ${fmtEur(c.prev_pay.annual_salary)} annui.\nFatture: ${c.invoices.length} tornano agli importi precedenti.`)) return;
+    `Compenso: torna a ${c.prev_pay.pay_type === "fixed" ? `${fmtEur(c.prev_pay.annual_salary / 12)} al mese` : `${fmtEur(c.prev_pay.annual_salary)} annui`}.\nFatture: ${c.invoices.length} tornano agli importi precedenti.`)) return;
 
   setStatus(status, "Ripristino in corso…");
   const up = await supabaseClient.from("employee_pay").update({ ...c.prev_pay, updated_at: new Date().toISOString() }).eq("employee_id", empId);
