@@ -1022,3 +1022,18 @@ body.no-expenses .module-expenses { display: none !important; }
 .fix-log { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .fix-log li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 10px; border-radius: 8px; background: rgba(127,127,127,.08); }
 .fix-log li.fix-undone { opacity: .6; }
+
+/* Previsione 2027-2029 (scheda dipendente) */
+#forecastCard .card-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.fc-years { display: flex; gap: 6px; }
+.fc-years .is-active { background: var(--accent, #e3264f); color: #fff; border-color: transparent; }
+.fc-rate { display: flex; gap: 16px; align-items: flex-end; flex-wrap: wrap; margin: 10px 0; }
+.fc-rate label { display: flex; flex-direction: column; gap: 4px; min-width: 200px; }
+.fc-table input { width: 80px; text-align: right; }
+.fc-table input.fc-bonus { width: 110px; }
+.fc-table input.is-edited { font-weight: 600; }
+.fc-summary { margin-top: 12px; }
+.fc-summary .metric-card.is-active { outline: 2px solid var(--accent, #e3264f); }
+
+/* Giorni extra fatturati */
+.extra-table tr.extra-over td { background: rgba(227, 38, 79, .06); }
