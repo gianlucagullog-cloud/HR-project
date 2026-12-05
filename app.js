@@ -5203,7 +5203,8 @@ function extraDaysFor(employee, year) {
   const pay = getPay(employee.id);
   const b = state.billing[year] || { validations: [] };
   const quota = employee.annualQuota ?? DEFAULT_QUOTA;
-  let months = 0, workable = 0, worked = 0, taken = 0, overWorkable = 0, rateDays = 0, rateAmt = 0;
+  let months = 0, workable = 0, worked = 0, taken = 0, overWorkable = 0, rateDays = 0, rateAmt = 0, bonus = 0;
+  const items = (state.billing[year]?.items || []).filter((i) => i.employee_id === employee.id && i.kind === "Bonus");
   for (let m = 1; m <= 12; m++) {
     const ym = `${year}-${String(m).padStart(2, "0")}`;
     const d = monthDaysInfo(employee.id, pay, ym);
@@ -5213,6 +5214,7 @@ function extraDaysFor(employee, year) {
     const v = b.validations.find((x) => x.employee_id === employee.id && x.month.slice(0, 7) === ym);
     const rate = v && Number(v.daily_rate) ? Number(v.daily_rate) : payAt(employee.id, pay, ym).dailyRate;
     rateDays += d.worked; rateAmt += d.worked * rate;
+    bonus += items.filter((i) => i.month.slice(0, 7) === ym).reduce((s, i) => s + (Number(i.amount) || 0), 0);
   }
   const entitled = Math.round(((quota * months) / 12) * 2) / 2;
   const unused = Math.max(entitled - taken, 0);
@@ -5220,7 +5222,10 @@ function extraDaysFor(employee, year) {
   const avgRate = rateDays ? rateAmt / rateDays : pay.dailyRate;
   return { pay, fixed: pay.payType === "fixed", quota, months, workable, worked, entitled, taken, unused, overWorkable,
     extra, avgRate, value: Math.round(extra * avgRate * 100) / 100, unusedValue: Math.round(unused * avgRate * 100) / 100,
-    overValue: Math.round(overWorkable * avgRate * 100) / 100, excessLeave: Math.max(taken - entitled, 0) };
+    overValue: Math.round(overWorkable * avgRate * 100) / 100, excessLeave: Math.max(taken - entitled, 0),
+    excessValue: Math.round(Math.max(taken - entitled, 0) * avgRate * 100) / 100,
+    bonus: Math.round(bonus * 100) / 100,
+    grand: Math.round((extra * avgRate + bonus) * 100) / 100 };
 }
 
 async function renderExtraDaysView(reload) {
@@ -5234,32 +5239,53 @@ async function renderExtraDaysView(reload) {
   const emps = state.employees.slice().sort((a, c) => a.fullName.localeCompare(c.fullName, "it"));
   const rows = emps.map((e) => ({ e, x: extraDaysFor(e, year) })).filter((r) => r.x.months > 0);
   const daily = rows.filter((r) => !r.x.fixed);
-  const totValue = daily.reduce((s, r) => s + r.x.value, 0);
-  const totDays = daily.reduce((s, r) => s + r.x.extra, 0);
-  const totOver = daily.reduce((s, r) => s + r.x.overWorkable, 0);
+  const tot = (k) => daily.reduce((s, r) => s + r.x[k], 0);
+  const totValue = tot("value"), totDays = tot("extra"), totOver = tot("overWorkable"), totUnused = tot("unused");
+  const totOverV = tot("overValue"), totUnusedV = tot("unusedValue"), totExcessV = tot("excessValue");
+  const fixedBonus = rows.filter((r) => r.x.fixed).reduce((s, r) => s + r.x.bonus, 0);
+  const totBonus = tot("bonus") + fixedBonus, totGrand = tot("grand") + fixedBonus;
   document.getElementById("extraMetrics").innerHTML = metricCards([
-    [`Giorni extra ${year}`, fmtDays(totDays), "ferie non godute + oltre i lavorabili"],
-    ["Valore giorni extra", fmtEur(totValue), "giorni extra × tariffa media fatturata"],
-    ["Oltre i giorni lavorabili", fmtDays(totOver), `${daily.filter((r) => r.x.overWorkable > 0).length} dipendenti`],
-    ["Dipendenti con giorni extra", String(daily.filter((r) => r.x.extra > 0).length), `su ${daily.length} a daily rate`]
+    ["Giorni oltre il monte", fmtEur(totOverV), `${fmtDays(totOver)} gg fatturati oltre i lavorabili`],
+    ["Ferie non godute", fmtEur(totUnusedV), `${fmtDays(totUnused)} gg su ferie spettanti pro quota`],
+    ["Bonus extra", fmtEur(totBonus), "nelle fatture validate dell'anno"],
+    [`Totale extra ${year}`, fmtEur(totGrand), totExcessV ? `giorni ${fmtEur(totValue)} + bonus · al netto di ${fmtEur(totExcessV)} di ferie oltre spettanza` : `giorni ${fmtEur(totValue)} + bonus ${fmtEur(totBonus)}`]
   ]);
   if (!rows.length) { box.innerHTML = `<p class="muted">Nessun mese validato nel ${year}.</p>`; return; }
   const n = (v) => fmtDays(v);
+  const pct = (v) => totGrand ? ` (${Math.round((v / totGrand) * 100)}%)` : "";
   box.innerHTML = `
+    <div class="extra-split">
+      <div class="extra-split-bar">
+        <span class="sp-over" style="flex:${Math.max(totOverV, 0)}"></span>
+        <span class="sp-unused" style="flex:${Math.max(totUnusedV, 0)}"></span>
+        <span class="sp-bonus" style="flex:${Math.max(totBonus, 0)}"></span>
+      </div>
+      <div class="extra-split-legend">
+        <span><i class="sp-over"></i>Oltre il monte ${fmtEur(totOverV)}${pct(totOverV)}</span>
+        <span><i class="sp-unused"></i>Ferie non godute ${fmtEur(totUnusedV)}${pct(totUnusedV)}</span>
+        <span><i class="sp-bonus"></i>Bonus ${fmtEur(totBonus)}${pct(totBonus)}</span>
+      </div>
+    </div>
     <div class="cal-scroll"><table class="cost-table extra-table">
-      <thead><tr><th>Dipendente</th><th class="num">Mesi</th><th class="num">Lavorabili</th><th class="num">Fatturati</th>
-        <th class="num">Ferie spettanti</th><th class="num">Ferie godute</th><th class="num">Non godute</th>
-        <th class="num">Oltre i lavorabili</th><th class="num">Giorni extra</th><th class="num">Tariffa media</th><th class="num">Valore extra</th></tr></thead>
+      <thead>
+        <tr><th rowspan="2">Dipendente</th><th class="num" rowspan="2">Mesi</th><th class="num" rowspan="2">Lavorabili</th><th class="num" rowspan="2">Fatturati</th>
+          <th class="num" colspan="2">Oltre il monte</th><th class="num" colspan="4">Ferie</th><th class="num" rowspan="2">Bonus extra</th>
+          <th class="num" rowspan="2">Tariffa media</th><th class="num" rowspan="2">Totale extra</th></tr>
+        <tr><th class="num">Giorni</th><th class="num">€</th><th class="num">Spettanti</th><th class="num">Godute</th><th class="num">Non godute</th><th class="num">€</th></tr>
+      </thead>
       <tbody>${rows.map(({ e, x }) => x.fixed
-        ? `<tr><td>${escapeHtml(e.fullName)}</td><td class="num">${x.months}</td><td colspan="9" class="muted">Compenso fisso mensile: i giorni non cambiano l'importo fatturato.</td></tr>`
+        ? `<tr><td>${escapeHtml(e.fullName)}</td><td class="num">${x.months}</td><td colspan="8" class="muted">Compenso fisso mensile: i giorni non cambiano l'importo fatturato.</td>
+            <td class="num">${x.bonus ? fmtEur(x.bonus) : "–"}</td><td></td><td class="num"><strong>${fmtEur(x.bonus)}</strong></td></tr>`
         : `<tr${x.overWorkable > 0 ? ' class="extra-over"' : ""}><td>${escapeHtml(e.fullName)}<span class="dir-sub">quota ${n(x.quota)} gg/anno</span></td>
           <td class="num">${x.months}</td><td class="num">${n(x.workable)}</td><td class="num">${n(x.worked)}</td>
-          <td class="num">${n(x.entitled)}</td><td class="num">${n(x.taken)}${x.excessLeave > 0 ? `<span class="dir-sub">+${n(x.excessLeave)} oltre spettanza</span>` : ""}</td>
-          <td class="num">${n(x.unused)}<span class="dir-sub">${fmtEur(x.unusedValue)}</span></td>
-          <td class="num">${x.overWorkable > 0 ? `<strong>${n(x.overWorkable)}</strong><span class="dir-sub">${fmtEur(x.overValue)}</span>` : "–"}</td>
-          <td class="num"><strong>${n(x.extra)}</strong></td><td class="num">${fmtEur(x.avgRate)}</td>
-          <td class="num"><strong>${fmtEur(x.value)}</strong></td></tr>`).join("")}</tbody>
-      <tfoot><tr><td>Totale</td><td></td><td></td><td></td><td></td><td></td><td></td><td class="num">${n(totOver)}</td><td class="num">${n(totDays)}</td><td></td><td class="num">${fmtEur(totValue)}</td></tr></tfoot>
+          <td class="num">${x.overWorkable > 0 ? `<strong>${n(x.overWorkable)}</strong>` : "–"}</td><td class="num">${x.overWorkable > 0 ? fmtEur(x.overValue) : "–"}</td>
+          <td class="num">${n(x.entitled)}</td><td class="num">${n(x.taken)}${x.excessLeave > 0 ? `<span class="dir-sub">+${n(x.excessLeave)} oltre spettanza (−${fmtEur(x.excessValue)})</span>` : ""}</td>
+          <td class="num">${n(x.unused)}</td><td class="num">${x.unused > 0 ? fmtEur(x.unusedValue) : "–"}</td>
+          <td class="num">${x.bonus ? fmtEur(x.bonus) : "–"}</td>
+          <td class="num">${fmtEur(x.avgRate)}</td>
+          <td class="num"><strong>${fmtEur(x.grand)}</strong><span class="dir-sub">${n(x.extra)} gg extra</span></td></tr>`).join("")}</tbody>
+      <tfoot><tr><td>Totale</td><td></td><td></td><td></td><td class="num">${n(totOver)}</td><td class="num">${fmtEur(totOverV)}</td><td></td><td></td>
+        <td class="num">${n(totUnused)}</td><td class="num">${fmtEur(totUnusedV)}</td><td class="num">${fmtEur(totBonus)}</td><td></td><td class="num">${fmtEur(totGrand)}</td></tr></tfoot>
     </table></div>
-    <p class="muted cost-note">Calcolo sui mesi del ${year} con fattura validata (o giorni lavorati inseriti a mano). Ferie spettanti = quota annua × mesi / 12. Ferie godute = lavorabili − fatturati, mese per mese. Giorni extra = fatturati − (lavorabili − ferie spettanti): comprende le ferie non godute e i giorni fatturati oltre i lavorabili. Valore = giorni extra × tariffa media delle fatture del periodo.</p>`;
+    <p class="muted cost-note">Calcolo sui mesi del ${year} con fattura validata (o giorni lavorati inseriti a mano). Ferie spettanti = quota annua × mesi / 12. Ferie godute = lavorabili − fatturati, mese per mese. Giorni extra = fatturati − (lavorabili − ferie spettanti): comprende le ferie non godute e i giorni fatturati oltre i lavorabili. Valore = giorni × tariffa media delle fatture del periodo. Bonus = Bonus extra nelle fatture validate dei mesi conteggiati. Totale extra = (giorni oltre il monte + ferie non godute − ferie godute oltre spettanza) × tariffa media + bonus.</p>`;
 }
