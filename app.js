@@ -3706,6 +3706,8 @@ function renderInvoiceHistory(employee, pay) {
 
   let totSim = 0, totVal = 0, open = 0, validatedCount = 0;
   let totWorkable = 0, totWorked = 0, countedMonths = 0;
+  let totOrd = 0, totExtraDays = 0, totExtraEur = 0, totBonus = 0, totOther = 0;
+  const accrual = (employee.annualQuota ?? DEFAULT_QUOTA) / 12; // ferie maturate al mese
   const rows = [];
   for (let m = 1; m <= 12; m++) {
     const ym = `${year}-${String(m).padStart(2, "0")}`;
@@ -3734,6 +3736,31 @@ function renderInvoiceHistory(employee, pay) {
     if (v) { totVal += Number(v.amount); validatedCount += 1; }
     else if (!future) open += ps.total;
 
+    // Split del validato: ordinario (lavorabili − ferie maturate nel mese) + giorni extra + bonus + altre voci
+    let split = null;
+    if (v) {
+      const det = v.details || {};
+      const its = Array.isArray(det.items) ? det.items : [];
+      const bonus = its.filter((i) => i.kind === "Bonus").reduce((s, i) => s + (Number(i.amount) || 0), 0);
+      const days = d.worked != null ? d.worked : Number(v.worked_days) || 0;
+      const fixedV = (det.pay_type || pay.payType) === "fixed";
+      const base = det.base != null ? Number(det.base) : (Number(v.worked_days) || 0) * (Number(v.daily_rate) || 0);
+      const rate = !fixedV && Number(v.worked_days) ? base / Number(v.worked_days) : Number(v.daily_rate) || 0;
+      const extraDays = fixedV ? 0 : Math.round((days - (d.workable - accrual)) * 100) / 100;
+      const extraEur = Math.round(extraDays * rate * 100) / 100;
+      const ord = Math.round((base - extraEur) * 100) / 100;
+      const other = Math.round((Number(v.amount) - base - bonus) * 100) / 100;
+      split = { fixedV, extraDays, extraEur, ord, bonus, other };
+      totOrd += ord; totExtraDays += extraDays; totExtraEur += extraEur; totBonus += bonus; totOther += other;
+    }
+    const sgn = (x, f) => `${x > 0 ? "+" : x < 0 ? "−" : ""}${f(Math.abs(x))}`;
+    const splitCells = split
+      ? `<td class="num">${fmtEur(split.ord)}</td>
+         <td class="num ${split.extraDays > 0 ? "inv-extra-pos" : split.extraDays < 0 ? "inv-extra-neg" : ""}">${split.fixedV ? "–" : `${sgn(split.extraEur, fmtEur)}<span class="dir-sub">${sgn(split.extraDays, fmtDays)} gg</span>`}</td>
+         <td class="num">${split.bonus ? fmtEur(split.bonus) : "–"}</td>
+         <td class="num">${Math.abs(split.other) >= 0.01 ? fmtEur(split.other) : "–"}</td>`
+      : `<td class="num">-</td><td class="num">-</td><td class="num">-</td><td class="num">-</td>`;
+
     const status = v
       ? (v.sent_at
           ? `<span class="badge Approved">Validato</span> <span class="badge neutral" title="${escapeHtml(v.sent_to || "")}">Inviata ${formatDate(v.sent_at)}</span>`
@@ -3744,14 +3771,21 @@ function renderInvoiceHistory(employee, pay) {
         <td>${monthName(ym)}</td>
         <td class="num">${daysCell}</td>
         <td class="num">${fmtEur(ps.total)}</td>
-        <td class="num">${v ? fmtEur(v.amount) : "-"}</td>
+        <td class="num"><strong>${v ? fmtEur(v.amount) : "-"}</strong></td>
+        ${splitCells}
         <td>${status}</td>
       </tr>`);
   }
 
   refs.invYearLabel.textContent = year;
   refs.invBody.innerHTML = rows.join("") ||
-    `<tr><td colspan="5" class="empty-state">Contratto non ancora iniziato in questo anno.</td></tr>`;
+    `<tr><td colspan="9" class="empty-state">Contratto non ancora iniziato in questo anno.</td></tr>`;
+  const setT = (id, txt) => { const el = document.getElementById(id); if (el) el.innerHTML = txt; };
+  setT("invTotOrd", validatedCount ? fmtEur(totOrd) : "-");
+  setT("invTotExtra", validatedCount && pay.payType !== "fixed"
+    ? `${totExtraEur > 0 ? "+" : totExtraEur < 0 ? "−" : ""}${fmtEur(Math.abs(totExtraEur))}<span class="dir-sub">${totExtraDays > 0 ? "+" : totExtraDays < 0 ? "−" : ""}${fmtDays(Math.abs(totExtraDays))} gg</span>` : "-");
+  setT("invTotBonus", validatedCount ? fmtEur(totBonus) : "-");
+  setT("invTotOther", validatedCount ? fmtEur(totOther) : "-");
   const totDaysEl = document.getElementById("invTotDays");
   if (totDaysEl) totDaysEl.textContent = countedMonths ? `${fmtDays(totWorkable)} / ${fmtDays(totWorked)}` : "-";
   refs.invTotSim.textContent = fmtEur(totSim);
