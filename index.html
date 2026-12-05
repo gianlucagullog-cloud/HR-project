@@ -755,7 +755,7 @@
               <div class="table-wrap">
                 <table class="payslip-table inv-table">
                   <thead>
-                    <tr><th>Mese</th><th class="num" title="Lun-ven esclusi i festivi infrasettimanali">Giorni lavorabili / lavorati</th><th class="num">Simulato</th><th class="num">Validato</th><th class="num" title="Compenso per i giorni lavorabili meno le ferie maturate nel mese (quota annua ÷ 12)">di cui ordinario</th><th class="num" title="Giorni fatturati oltre lavorabili − ferie maturate: positivi = ferie non godute o giorni oltre il monte; negativi = ferie godute oltre la quota del mese">Giorni extra</th><th class="num">Bonus extra</th><th class="num" title="Rimborsi spese e ferie liquidate">Altre voci</th><th>Stato</th></tr>
+                    <tr><th>Mese</th><th class="num" title="Lun-ven esclusi i festivi infrasettimanali">Giorni lavorabili / lavorati</th><th class="num">Simulato</th><th class="num">Validato</th><th class="num" title="Compenso ordinario: 228 giorni l'anno, cioè 19 giorni al mese × tariffa (salario annuo ÷ 12)">di cui ordinario</th><th class="num" title="Giorni fatturati − 19 giorni ordinari del mese: positivi = ferie non godute o giorni oltre il monte; negativi = ferie godute nel mese">Giorni extra</th><th class="num">Bonus extra</th><th class="num" title="Rimborsi spese e ferie liquidate">Altre voci</th><th>Stato</th></tr>
                   </thead>
                   <tbody id="invBody"></tbody>
                   <tfoot>
@@ -763,7 +763,7 @@
                   </tfoot>
                 </table>
               </div>
-              <p class="metric-detail">Giorni lavorabili: lunedì-venerdì esclusi i festivi infrasettimanali. Giorni lavorati: quelli della fattura validata (~ stima per i mesi non validati). Puoi modificare a mano entrambi i valori: svuota il campo per tornare al valore calcolato. Il totale anno considera i mesi validati o con giorni lavorati inseriti a mano; nel 2026 la differenza tra lavorabili e lavorati è scalata dalle ferie. Clicca un mese per aprirne la simulazione. Split del validato: ordinario = (lavorabili − ferie maturate nel mese, cioè quota annua ÷ 12) × tariffa; giorni extra = fatturati − (lavorabili − ferie maturate), in negativo nei mesi con più ferie della quota mensile, così il totale anno è il saldo delle ferie non godute e dei giorni oltre il monte; bonus extra e altre voci (rimborsi, ferie liquidate) come in fattura.</p>
+              <p class="metric-detail">Giorni lavorabili: lunedì-venerdì esclusi i festivi infrasettimanali. Giorni lavorati: quelli della fattura validata (~ stima per i mesi non validati). Puoi modificare a mano entrambi i valori: svuota il campo per tornare al valore calcolato. Il totale anno considera i mesi validati o con giorni lavorati inseriti a mano; nel 2026 la differenza tra lavorabili e lavorati è scalata dalle ferie. Clicca un mese per aprirne la simulazione. Split del validato: ordinario = 19 giorni × tariffa (228 giorni l'anno ÷ 12, cioè il salario annuo ÷ 12; pro quota nel mese di inizio contratto); giorni extra = fatturati − 19, in negativo nei mesi con ferie, così il totale anno è il saldo delle ferie non godute e dei giorni oltre il monte; bonus extra e altre voci (rimborsi, ferie liquidate) come in fattura.</p>
             </article>
 
             <article class="card" id="forecastCard">
