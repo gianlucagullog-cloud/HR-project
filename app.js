@@ -3747,7 +3747,7 @@ function renderInvoiceHistory(employee, pay) {
       const rate = !fixedV && Number(v.worked_days) ? base / Number(v.worked_days) : Number(v.daily_rate) || 0;
       const extraDays = fixedV ? 0 : Math.round((days - ordinaryDays(pay, ym)) * 100) / 100;
       const extraEur = Math.round(extraDays * rate * 100) / 100;
-      const overDays = fixedV ? 0 : Math.max(Math.round((days - d.workable) * 100) / 100, 0);
+      const overDays = fixedV ? 0 : Math.max(Math.round((days - monthWeekdays(pay, ym).mine) * 100) / 100, 0);
       const overEur = Math.round(overDays * rate * 100) / 100;
       const ord = Math.round((base - extraEur) * 100) / 100;
       const other = Math.round((Number(v.amount) - base - bonus) * 100) / 100;
@@ -5268,9 +5268,9 @@ function extraDaysFor(employee, year) {
     const d = monthDaysInfo(employee.id, pay, ym);
     if (!d.counted || d.calcWorkable === 0 && !d.workableEdited) continue;
     const wd = monthWeekdays(pay, ym);
-    months += 1; workable += d.workable; worked += d.worked;
+    months += 1; workable += wd.mine; worked += d.worked;
     ordinary += ordinaryDays(pay, ym); monthsFrac += wd.all ? wd.mine / wd.all : 0;
-    overWorkable += Math.max(d.worked - d.workable, 0);
+    overWorkable += Math.max(d.worked - wd.mine, 0);
     const v = b.validations.find((x) => x.employee_id === employee.id && x.month.slice(0, 7) === ym);
     const rate = v && Number(v.daily_rate) ? Number(v.daily_rate) : payAt(employee.id, pay, ym).dailyRate;
     rateDays += d.worked; rateAmt += d.worked * rate;
@@ -5308,7 +5308,7 @@ async function renderExtraDaysView(reload) {
   const fixedBonus = rows.filter((r) => r.x.fixed).reduce((s, r) => s + r.x.bonus, 0);
   const totBonus = tot("bonus") + fixedBonus, totGrand = tot("grand") + fixedBonus;
   document.getElementById("extraMetrics").innerHTML = metricCards([
-    ["Giorni oltre il monte", fmtEur(totOverV), `${fmtDays(totOver)} gg fatturati oltre i giorni lavorabili (festivi esclusi)`],
+    ["Giorni oltre il monte", fmtEur(totOverV), `${fmtDays(totOver)} gg fatturati oltre i giorni feriali (lun-ven, festivi inclusi)`],
     ["Ferie non godute", fmtEur(totUnusedV), `${fmtDays(totUnused)} gg su ferie spettanti pro quota`],
     ["Bonus extra", fmtEur(totBonus), "nelle fatture validate dell'anno"],
     [`Totale extra ${year}`, fmtEur(totGrand), totExcessV ? `giorni ${fmtEur(totValue)} + bonus · al netto di ${fmtEur(totExcessV)} di ferie oltre spettanza` : `giorni ${fmtEur(totValue)} + bonus ${fmtEur(totBonus)}`]
@@ -5350,5 +5350,5 @@ async function renderExtraDaysView(reload) {
       <tfoot><tr><td>Totale</td><td></td><td></td><td></td><td class="num">${n(totOver)}</td><td class="num">${fmtEur(totOverV)}</td><td></td><td></td>
         <td class="num">${n(totUnused)}</td><td class="num">${fmtEur(totUnusedV)}</td><td class="num">${fmtEur(totBonus)}</td><td></td><td class="num">${fmtEur(totGrand)}</td></tr></tfoot>
     </table></div>
-    <p class="muted cost-note">Calcolo sui mesi del ${year} con fattura validata (o giorni lavorati inseriti a mano). Giorni ordinari = 228 l'anno (19 al mese, pro quota dall'inizio contratto): è la base del compenso annuo (tariffa × 228). Giorni extra = fatturati − ordinari. Di questi: oltre il monte = giorni fatturati oltre i giorni lavorabili del mese (lun-ven esclusi i festivi, o come corretti a mano); ferie non godute = il resto. Ferie spettanti = quota annua pro quota; godute = spettanti − non godute. Valore = giorni × tariffa media delle fatture del periodo. Totale extra = valore giorni extra + bonus extra delle fatture validate.</p>`;
+    <p class="muted cost-note">Calcolo sui mesi del ${year} con fattura validata (o giorni lavorati inseriti a mano). Giorni ordinari = 228 l'anno (19 al mese, pro quota dall'inizio contratto): è la base del compenso annuo (tariffa × 228). Giorni extra = fatturati − ordinari. Di questi: oltre il monte = giorni fatturati oltre i giorni feriali del mese (lun-ven, festivi inclusi: i festivi sono giorni lavorativi dentro i 228); ferie non godute = il resto. Ferie spettanti = quota annua pro quota; godute = spettanti − non godute. Valore = giorni × tariffa media delle fatture del periodo. Totale extra = valore giorni extra + bonus extra delle fatture validate.</p>`;
 }
