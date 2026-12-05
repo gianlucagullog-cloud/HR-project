@@ -119,6 +119,8 @@
           <button class="nav-item admin-only" data-view-target="team" type="button">Team</button>
           <button class="nav-item admin-only" data-view-target="calendar" type="button">Calendario</button>
           <button class="nav-item admin-only" data-view-target="costs" type="button">Costi</button>
+          <button class="nav-item admin-only" data-view-target="bonus" type="button">Bonus</button>
+          <button class="nav-item admin-only" data-view-target="extradays" type="button">Giorni extra</button>
           <button class="nav-item admin-only" data-view-target="employees" type="button">Dipendenti</button>
           <button class="nav-item admin-only" data-view-target="mail" type="button">Comunicazioni</button>
           <button class="nav-item admin-only" data-view-target="users" type="button">Utenti <span class="badge-count hidden" id="usersBadge">0</span></button>
@@ -388,6 +390,32 @@
           <article class="card">
             <div id="costTable"></div>
           </article>
+        </section>
+
+        <!-- BONUS FATTURATI (admin) -->
+        <section class="view-panel admin-only" data-view="bonus">
+          <div class="page-head">
+            <div>
+              <h1>Bonus fatturati</h1>
+              <p class="muted">Bonus extra inseriti nelle fatture dell'anno, per dipendente e per mese di fattura.</p>
+            </div>
+            <label class="cost-year"><span>Anno</span><select id="bonusYear"></select></label>
+          </div>
+          <div class="metrics-grid" id="bonusMetrics"></div>
+          <article class="card"><div id="bonusTable"></div></article>
+        </section>
+
+        <!-- GIORNI EXTRA FATTURATI (admin) -->
+        <section class="view-panel admin-only" data-view="extradays">
+          <div class="page-head">
+            <div>
+              <h1>Giorni extra fatturati</h1>
+              <p class="muted">Giorni fatturati in più rispetto ai giorni lavorabili meno le ferie spettanti (pro quota), con il valore in euro.</p>
+            </div>
+            <label class="cost-year"><span>Anno</span><select id="extraYear"></select></label>
+          </div>
+          <div class="metrics-grid" id="extraMetrics"></div>
+          <article class="card"><div id="extraTable"></div></article>
         </section>
 
         <!-- SCHEDE DIPENDENTE (admin) -->
@@ -736,6 +764,40 @@
                 </table>
               </div>
               <p class="metric-detail">Giorni lavorabili: lunedì-venerdì esclusi i festivi infrasettimanali. Giorni lavorati: quelli della fattura validata (~ stima per i mesi non validati). Puoi modificare a mano entrambi i valori: svuota il campo per tornare al valore calcolato. Il totale anno considera i mesi validati o con giorni lavorati inseriti a mano; nel 2026 la differenza tra lavorabili e lavorati è scalata dalle ferie. Clicca un mese per aprirne la simulazione.</p>
+            </article>
+
+            <article class="card" id="forecastCard">
+              <div class="card-head">
+                <h3>Previsione <span class="muted" id="fcEmpName"></span></h3>
+                <div class="fc-years" id="fcYears">
+                  <button type="button" class="ghost-button small-button" data-fc-year="2027">2027</button>
+                  <button type="button" class="ghost-button small-button" data-fc-year="2028">2028</button>
+                  <button type="button" class="ghost-button small-button" data-fc-year="2029">2029</button>
+                </div>
+              </div>
+              <p class="metric-detail">Stima dei compensi futuri: non modifica fatture, compensi o fatturato reali. Imposta la tariffa dell'anno, i giorni lavorati su quelli lavorabili di ogni mese e gli eventuali bonus extra. Le modifiche si salvano da sole.</p>
+              <div class="fc-rate">
+                <label><span id="fcRateLabel">Daily rate 2027 (€)</span><input type="number" id="fcRate" min="0" step="0.01" /></label>
+                <label><span>Giorni lavorati per tutti i mesi</span>
+                  <select id="fcDaysPreset">
+                    <option value="">— scegli —</option>
+                    <option value="all">Tutti i giorni lavorabili</option>
+                    <option value="m1">Lavorabili − 1</option>
+                    <option value="m2">Lavorabili − 2</option>
+                    <option value="clear">Svuota (torna ai lavorabili)</option>
+                  </select>
+                </label>
+                <small class="metric-detail" id="fcRateHint"></small>
+              </div>
+              <div class="table-wrap">
+                <table class="payslip-table fc-table">
+                  <thead><tr><th>Mese</th><th class="num">Lavorati / lavorabili</th><th class="num">Compenso</th><th class="num">Bonus extra</th><th class="num">Totale</th></tr></thead>
+                  <tbody id="fcBody"></tbody>
+                  <tfoot><tr><td><strong>Totale <span id="fcYearLbl"></span></strong></td><td class="num" id="fcTotDays">-</td><td class="num" id="fcTotBase">-</td><td class="num" id="fcTotBonus">-</td><td class="num"><strong id="fcTot">-</strong></td></tr></tfoot>
+                </table>
+              </div>
+              <div class="fc-summary" id="fcSummary"></div>
+              <p class="status-message" id="fcStatus"></p>
             </article>
             </div>
           </div>
