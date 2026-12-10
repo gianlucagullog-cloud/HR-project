@@ -4269,6 +4269,15 @@ const INVOICE_BILL_TO = {
   lines: ["Room 1403, West Tower, Shun Tak Centre", "168 Connaught Road Central", "Hong Kong"]
 };
 
+// Importo allineato a destra con il simbolo € disegnato a parte, staccato
+// dalla cifra: alcuni lettori PDF sostituiscono il font e il simbolo
+// finiva sopra la prima cifra.
+function textEurRight(doc, value, x, y) {
+  const num = fmtNumPdf(value);
+  doc.text(num, x, y, { align: "right" });
+  doc.text("€", x - doc.getTextWidth(num) - doc.getFontSize() * 0.3, y, { align: "right" });
+}
+
 function fmtNumPdf(v) {
   // 1.491,22 (separatore migliaia sempre presente)
   const n = Math.round((Number(v) || 0) * 100) / 100;
@@ -4387,7 +4396,6 @@ function drawStyledInvoice(doc, t, { employee, pay, v, ym }) {
     pay.taxId,
     pay.billingEmail || employee.email
   ].filter(Boolean).map((x) => x.trim()).filter(Boolean);
-  const eur = (x) => `€${fmtNumPdf(x)}`;
   const font = (style = "normal", size = 9, color = 50) => {
     doc.setFont(F, style).setFontSize(size);
     Array.isArray(color) ? doc.setTextColor(...color) : doc.setTextColor(color);
@@ -4438,7 +4446,7 @@ function drawStyledInvoice(doc, t, { employee, pay, v, ym }) {
     y = Math.max(iy, 110) + 22;
     doc.setFillColor(...A).rect(L, y, W, 44, "F");
     font("bold", 10, 255); doc.text("AMOUNT DUE", L + 14, y + 27);
-    font("bold", 18, 255); doc.text(eur(total), R - 14, y + 29, { align: "right" });
+    font("bold", 18, 255); textEurRight(doc, total, R - 14, y + 29);
     y += 80;
   }
 
@@ -4494,20 +4502,20 @@ function drawStyledInvoice(doc, t, { employee, pay, v, ym }) {
   font("normal", 9, 40); doc.text(fmtNumPdf(total), valX, y, { align: "right" });
   y += 18;
   font("normal", 9, 90); doc.text("Total", labelX, y, { align: "right" });
-  font("bold", 9, 30); doc.text(eur(total), valX, y, { align: "right" });
+  font("bold", 9, 30); textEurRight(doc, total, valX, y);
   y += 16;
   if (minimal) {
     doc.setDrawColor(30).setLineWidth(0.8).line(330, y, R, y);
     font("bold", 10, 30); doc.text("Balance due", labelX, y + 22, { align: "right" });
-    font("bold", 14, 30); doc.text(eur(total), valX, y + 23, { align: "right" });
+    font("bold", 14, 30); textEurRight(doc, total, valX, y + 23);
   } else if (t.layout === "centered") {
     doc.setDrawColor(...A).setLineWidth(0.8).rect(330, y, R - 330, 36);
     font("bold", 11, A); doc.text("Balance due", labelX, y + 23, { align: "right" });
-    font("bold", 13, A); doc.text(eur(total), valX, y + 23, { align: "right" });
+    font("bold", 13, A); textEurRight(doc, total, valX, y + 23);
   } else {
     doc.setFillColor(...(t.accent2 || A)).rect(330, y, R - 330, 36, "F");
     font("bold", 11, 255); doc.text("Balance due", labelX, y + 23, { align: "right" });
-    font("bold", 13, 255); doc.text(eur(total), valX, y + 23, { align: "right" });
+    font("bold", 13, 255); textEurRight(doc, total, valX, y + 23);
   }
   y += 86;
 
@@ -4562,7 +4570,7 @@ async function buildInvoicePdfClassic({ employee, pay, v, ym }) {
   doc.setFont("helvetica", "normal").setFontSize(30).setTextColor(20).text("INVOICE", R, 80, { align: "right" });
   doc.setFont("helvetica", "bold").setFontSize(9).setTextColor(40).text(`# ${invoiceNumberOf(v, ym)}`, R, 98, { align: "right" });
   doc.setFontSize(8).text("Balance Due", R, 128, { align: "right" });
-  doc.setFontSize(12).text(`€${fmtNumPdf(total)}`, R, 144, { align: "right" });
+  doc.setFontSize(12); textEurRight(doc, total, R, 144);
 
   // Bill To (fisso: Revando)
   y = Math.max(y, 150) + 46;
@@ -4616,11 +4624,11 @@ async function buildInvoicePdfClassic({ employee, pay, v, ym }) {
   doc.setDrawColor(170).line(L, y, R, y);
   y += 26;
   doc.setFont("helvetica", "bold").text("Total", labelX - 10, y, { align: "right" });
-  doc.text(`€${fmtNumPdf(total)}`, valX, y, { align: "right" });
+  textEurRight(doc, total, valX, y);
   y += 14;
   doc.setFillColor(245, 244, 242).rect(325, y, R - 325, 32, "F");
   doc.text("Balance Due", labelX - 10, y + 20, { align: "right" });
-  doc.text(`€${fmtNumPdf(total)}`, valX, y + 20, { align: "right" });
+  textEurRight(doc, total, valX, y + 20);
   y += 90;
 
   // Note e coordinate bancarie (del dipendente)
