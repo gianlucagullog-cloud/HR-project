@@ -1071,3 +1071,31 @@ body.no-expenses .module-expenses { display: none !important; }
   border-radius: 8px; background: var(--surface); cursor: pointer;
 }
 .inv-color-pick .link-button { font-size: 0.78rem; }
+
+/* Anteprima fattura (popup) */
+.inv-preview {
+  width: min(820px, 96vw); max-height: 94vh; padding: 0; border: 0;
+  border-radius: 16px; box-shadow: 0 24px 64px -16px rgba(16,24,40,.45);
+  display: none; flex-direction: column; overflow: hidden; background: var(--surface);
+}
+.inv-preview[open] { display: flex; }
+.inv-preview::backdrop { background: rgba(11, 18, 32, .55); }
+.inv-preview-head {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 12px 14px; border-bottom: 1px solid var(--line);
+}
+.inv-preview-title { display: flex; align-items: center; gap: 8px; margin-right: auto; }
+.inv-preview-title select { width: auto; }
+.inv-preview-close {
+  border: 0; background: var(--surface-2); width: 32px; height: 32px; border-radius: 50%;
+  font-size: 15px; cursor: pointer; color: var(--ink);
+}
+.inv-preview-close:hover { background: var(--line); }
+.inv-preview-body { overflow: auto; padding: 12px; background: var(--surface-2); text-align: center; flex: 1; }
+.inv-preview-body canvas { box-shadow: 0 4px 18px rgba(0,0,0,.15); background: #fff; max-width: 100%; height: auto; }
+.inv-preview-msg { margin: 12px 0 0; }
+.inv-preview-foot {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  padding: 10px 14px; border-top: 1px solid var(--line);
+}
+.inv-color-pick input[type="color"] { width: 34px; height: 30px; padding: 2px; border-radius: 6px; cursor: pointer; }

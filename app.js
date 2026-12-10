@@ -315,18 +315,20 @@ function bindEvents() {
       syncMyColorInputs();
       setStatus(refs.myInvStatus, "Colori originali del modello ripristinati.", "success");
     }
+    if (e.target.closest("#myPreview")) openInvoicePreview();
     if (e.target.closest("#myBillingEdit")) { state.myBillingEditing = true; renderMyCard(); }
     if (e.target.closest("#myBillingCancel")) { state.myBillingEditing = false; renderMyCard(); }
   });
   // Fatture (dipendente): scelta del modello grafico della fattura
   refs.myInvoices.addEventListener("change", (e) => {
-    if (e.target.id === "myTemplate") { saveMyInvoiceTemplate(e.target.value); syncMyColorInputs(); }
+    if (e.target.id === "myTemplate") { saveMyInvoiceTemplate(e.target.value); syncMyColorInputs(); openInvoicePreview(); }
     if (e.target.id === "myColorA" || e.target.id === "myColorB") {
       saveMyInvoiceColors(myInvoiceTemplate(), {
         a: document.getElementById("myColorA").value,
         b: document.getElementById("myColorB").value
       });
       setStatus(refs.myInvStatus, "Colori della fattura salvati.", "success");
+      refreshInvoicePreview();
     }
   });
   // Fatture (dipendente): salvataggio dei propri dati di fatturazione
@@ -1104,6 +1106,7 @@ function renderMyCard() {
             <input type="color" id="myColorB" value="${myInvoiceColors(myInvoiceTemplate()).b}" aria-label="Colore secondario" title="Colore secondario: box del totale e dettagli" />
             <button type="button" class="link-button" id="myColorReset" title="Torna ai colori originali del modello">Ripristina</button>
           </span>
+          <button type="button" class="ghost-button" id="myPreview">Anteprima</button>
           <button type="button" class="primary-button" id="myGenerate">Genera fattura</button>
         </div>
       </div>
@@ -4405,6 +4408,9 @@ async function saveMyInvoiceColors(template, colors) {
   const all = { ...readMyInvoiceColorsAll() };
   if (colors) all[template] = colors; else delete all[template];
   try { localStorage.setItem(`invColors:${viewerId()}`, JSON.stringify(all)); } catch (_) { /* storage non disponibile */ }
+  if (viewerId() === state.profile?.id && state.session?.user) {
+    state.session.user.user_metadata = { ...(state.session.user.user_metadata || {}), invoice_colors: all };
+  }
   if (viewerId() === state.profile?.id && supabaseClient) {
     const { data, error } = await supabaseClient.auth.updateUser({ data: { invoice_colors: all } });
     if (!error && data?.user && state.session) state.session.user = data.user;
@@ -4430,6 +4436,9 @@ function myInvoiceTemplate() {
 async function saveMyInvoiceTemplate(t) {
   if (!INVOICE_TEMPLATES[t]) return;
   try { localStorage.setItem(`invTemplate:${viewerId()}`, t); } catch (_) { /* storage non disponibile */ }
+  if (viewerId() === state.profile?.id && state.session?.user) {
+    state.session.user.user_metadata = { ...(state.session.user.user_metadata || {}), invoice_template: t };
+  }
   // Salvato anche sul profilo di accesso, così vale su ogni dispositivo
   if (viewerId() === state.profile?.id && supabaseClient) {
     const { data, error } = await supabaseClient.auth.updateUser({ data: { invoice_template: t } });
@@ -5862,3 +5871,127 @@ async function renderExtraDaysView(reload) {
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
   else start();
 })();
+
+
+// =====================================================================
+// ANTEPRIMA FATTURA (popup): si apre scegliendo un modello o con
+// "Anteprima". Mostra la prima pagina del PDF con i dati del mese
+// selezionato e permette di cambiare i colori vedendo subito il risultato.
+// =====================================================================
+const PDFJS_URL = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js";
+const PDFJS_WORKER_URL = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+
+async function loadPdfJs() {
+  if (!window.pdfjsLib) await loadScript(PDFJS_URL);
+  window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER_URL;
+  return window.pdfjsLib;
+}
+
+function invoicePreviewDialog() {
+  let dlg = document.getElementById("invPreview");
+  if (dlg) return dlg;
+  dlg = document.createElement("dialog");
+  dlg.id = "invPreview";
+  dlg.className = "inv-preview";
+  dlg.innerHTML = `
+    <div class="inv-preview-head">
+      <div class="inv-preview-title">
+        <span class="metric-label">Anteprima fattura</span>
+        <select id="prevTemplate" aria-label="Modello">${Object.entries(INVOICE_TEMPLATES).map(([k, t]) =>
+          `<option value="${k}">${t.label}</option>`).join("")}</select>
+      </div>
+      <span class="inv-color-pick">
+        <span>Colori</span>
+        <input type="color" id="prevColorA" aria-label="Colore principale" title="Colore principale: intestazione e tabella" />
+        <input type="color" id="prevColorB" aria-label="Colore secondario" title="Colore secondario: box del totale e dettagli" />
+        <button type="button" class="link-button" id="prevColorReset">Ripristina</button>
+      </span>
+      <button type="button" class="inv-preview-close" id="prevClose" aria-label="Chiudi anteprima">✕</button>
+    </div>
+    <div class="inv-preview-body">
+      <canvas id="prevCanvas"></canvas>
+      <p class="muted inv-preview-msg" id="prevMsg"></p>
+    </div>
+    <div class="inv-preview-foot">
+      <span class="muted">Le scelte vengono salvate e usate per le prossime fatture.</span>
+      <button type="button" class="primary-button" id="prevDone">Usa questo modello</button>
+    </div>`;
+  document.body.appendChild(dlg);
+
+  const close = () => dlg.close();
+  dlg.addEventListener("click", (e) => { if (e.target === dlg) close(); }); // clic fuori dal riquadro
+  dlg.querySelector("#prevClose").addEventListener("click", close);
+  dlg.querySelector("#prevDone").addEventListener("click", close);
+  dlg.querySelector("#prevTemplate").addEventListener("change", async (e) => {
+    await saveMyInvoiceTemplate(e.target.value);
+    const main = document.getElementById("myTemplate");
+    if (main) main.value = e.target.value;
+    syncMyColorInputs();
+    refreshInvoicePreview();
+  });
+  let timer = null;
+  const onColor = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      saveMyInvoiceColors(myInvoiceTemplate(), {
+        a: dlg.querySelector("#prevColorA").value,
+        b: dlg.querySelector("#prevColorB").value
+      });
+      syncMyColorInputs();
+      refreshInvoicePreview();
+    }, 250);
+  };
+  dlg.querySelector("#prevColorA").addEventListener("input", onColor);
+  dlg.querySelector("#prevColorB").addEventListener("input", onColor);
+  dlg.querySelector("#prevColorReset").addEventListener("click", () => {
+    saveMyInvoiceColors(myInvoiceTemplate(), null);
+    syncMyColorInputs();
+    refreshInvoicePreview();
+  });
+  return dlg;
+}
+
+function openInvoicePreview() {
+  const dlg = invoicePreviewDialog();
+  if (!dlg.open) dlg.showModal();
+  refreshInvoicePreview();
+}
+
+let invPreviewSeq = 0;
+async function refreshInvoicePreview() {
+  const dlg = document.getElementById("invPreview");
+  if (!dlg || !dlg.open) return;
+  const template = myInvoiceTemplate();
+  const colors = myInvoiceColors(template);
+  dlg.querySelector("#prevTemplate").value = template;
+  dlg.querySelector("#prevColorA").value = colors.a;
+  dlg.querySelector("#prevColorB").value = colors.b;
+
+  const seq = ++invPreviewSeq;
+  const msg = dlg.querySelector("#prevMsg");
+  const canvas = dlg.querySelector("#prevCanvas");
+  msg.textContent = canvas.width ? "" : "Preparazione anteprima…";
+  try {
+    const { me, pay, ym, v } = mySimData();
+    const doc = await buildInvoicePdf({ employee: me, pay, v, ym, template, colors });
+    const pdfjs = await loadPdfJs();
+    const pdf = await pdfjs.getDocument({ data: new Uint8Array(doc.output("arraybuffer")) }).promise;
+    const page = await pdf.getPage(1);
+    if (seq !== invPreviewSeq) return; // nel frattempo è arrivata una richiesta più recente
+    const box = dlg.querySelector(".inv-preview-body");
+    const cssWidth = Math.min(box.clientWidth - 24, 760);
+    const base = page.getViewport({ scale: 1 });
+    const dpr = window.devicePixelRatio || 1;
+    const vp = page.getViewport({ scale: (cssWidth / base.width) * dpr });
+    const off = document.createElement("canvas");
+    off.width = vp.width; off.height = vp.height;
+    await page.render({ canvasContext: off.getContext("2d"), viewport: vp }).promise;
+    if (seq !== invPreviewSeq) return;
+    canvas.width = off.width; canvas.height = off.height;
+    canvas.style.width = `${cssWidth}px`;
+    canvas.getContext("2d").drawImage(off, 0, 0);
+    msg.textContent = "";
+  } catch (err) {
+    if (seq === invPreviewSeq) msg.textContent = `Anteprima non disponibile: ${err.message}`;
+  }
+}
