@@ -822,6 +822,14 @@
               <input type="checkbox" id="setInvoiceReminders" />
               <span><strong>Promemoria fatture</strong> – il 25 del mese a chi ha la fatturazione attiva, e sollecito il 3 del mese dopo se la fattura non è validata</span>
             </label>
+            <label class="checkbox-line">
+              <input type="checkbox" id="setAdminAlert" />
+              <span><strong>Avvisami delle nuove richieste</strong> – email quando un dipendente invia una richiesta di ferie, permesso o malattia</span>
+            </label>
+            <div class="admin-alert-row">
+              <input type="text" id="setAdminAlertTo" maxlength="300" autocomplete="off" placeholder="Indirizzi a cui mandare l'avviso (separati da virgola). Vuoto = Gmail mittente" />
+              <button type="button" class="ghost-button" id="setAdminAlertSave">Salva indirizzi</button>
+            </div>
             <p class="status-message" id="settingsStatus"></p>
           </article>
 

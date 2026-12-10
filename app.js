@@ -4663,6 +4663,8 @@ function wireMailing() {
   mailEl("mailForm").addEventListener("submit", (e) => { e.preventDefault(); sendMailing(); });
   mailEl("mailOutlook").addEventListener("click", openMailingInOutlook);
   mailEl("setInvoiceReminders")?.addEventListener("change", saveInvoiceReminders);
+  mailEl("setAdminAlert")?.addEventListener("change", () => saveAdminAlert("toggle"));
+  mailEl("setAdminAlertSave")?.addEventListener("click", () => saveAdminAlert("to"));
 }
 
 function openMailing() {
@@ -4684,6 +4686,31 @@ async function loadAppSettings() {
   }
   box.disabled = false;
   box.checked = data?.value === true;
+
+  // Avviso nuove richieste all'HR (default: attivo, inviato al Gmail mittente)
+  const alert = await supabaseClient.from("app_settings").select("value").eq("key", "admin_new_request").maybeSingle();
+  const v = alert.data?.value || {};
+  if (mailEl("setAdminAlert")) mailEl("setAdminAlert").checked = v.enabled !== false;
+  if (mailEl("setAdminAlertTo")) mailEl("setAdminAlertTo").value = v.to || "";
+}
+
+async function saveAdminAlert(what) {
+  const status = mailEl("settingsStatus");
+  const box = mailEl("setAdminAlert");
+  const to = mailEl("setAdminAlertTo").value.split(/[,;\s]+/).map((x) => x.trim()).filter(Boolean);
+  const bad = to.filter((x) => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x));
+  if (bad.length) return setStatus(status, `Indirizzo non valido: ${bad.join(", ")}`, "error");
+  const value = { enabled: box.checked, to: to.join(", ") };
+  box.disabled = true;
+  const { error } = await supabaseClient.from("app_settings")
+    .upsert({ key: "admin_new_request", value, updated_at: new Date().toISOString(), updated_by: state.profile?.id || null });
+  box.disabled = false;
+  if (error) {
+    if (what === "toggle") box.checked = !box.checked;
+    return setStatus(status, `Non salvato: ${error.message}`, "error");
+  }
+  setStatus(status, !value.enabled ? "Avviso nuove richieste disattivato."
+    : `Avviso nuove richieste attivo: arriva a ${value.to || "il Gmail mittente del portale"}.`, "success");
 }
 
 async function saveInvoiceReminders(e) {

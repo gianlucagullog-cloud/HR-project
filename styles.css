@@ -1054,3 +1054,7 @@ body.no-expenses .module-expenses { display: none !important; }
 .my-billing-form textarea { resize: vertical; font: inherit; }
 .my-billing-actions { display: flex; gap: 10px; }
 #empBillingSelfUpdated { font-weight: 400; font-size: 0.8rem; }
+
+/* Avviso nuove richieste (Comunicazioni) */
+.admin-alert-row { display: flex; gap: 10px; margin: 4px 0 8px 28px; flex-wrap: wrap; }
+.admin-alert-row input { flex: 1; min-width: 240px; }

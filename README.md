@@ -77,7 +77,7 @@ Setup: esegui `supabase_features.sql` e `supabase_expenses.sql` nel SQL Editor.
 
 ## Notifiche email
 
-Email automatiche al dipendente solo quando l'HR **approva** (anche parzialmente), **non approva** o **modifica** (anche revoca) una sua richiesta. Nessuna email per richiesta ricevuta o eliminata, né avvisi agli admin.
+Email automatiche al dipendente solo quando l'HR **approva** (anche parzialmente), **non approva** o **modifica** (anche revoca) una sua richiesta. All'HR arriva un avviso quando un dipendente invia una nuova richiesta (attivabile e con destinatari configurabili da **Comunicazioni → Email automatiche**; senza destinatari va al Gmail mittente).
 
 **Promemoria fatture** (il 25 del mese e sollecito il 3 del mese successivo se la fattura non è validata): opzionali, si attivano/disattivano dal tab **Comunicazioni → Email automatiche** (tabella `app_settings`, chiave `invoice_reminders`, default disattivati; esegui `supabase_app_settings.sql`). Il pulsante *Invia promemoria fattura* nella scheda dipendente funziona sempre. Ogni invio è registrato in `notification_log`.
 

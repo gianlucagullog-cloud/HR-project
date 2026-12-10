@@ -2,6 +2,8 @@
 // Email automatiche ai dipendenti (via Resend):
 //  - richiesta approvata / approvata parzialmente / negata / modificata
 //    (anche revocata dall'HR) – chiamata dal trigger su leave_requests
+//  - avviso all'HR quando un dipendente invia una nuova richiesta
+//    (app_settings.admin_new_request, destinatari configurabili dal portale)
 //  - promemoria fattura mensile e sollecito (pg_cron), solo se attivati nel portale
 //    (app_settings.invoice_reminders = true)
 //  - email di prova (chiamata da un admin dal portale)
@@ -190,7 +192,56 @@ async function handleLeave(db: SupabaseClient, body: any) {
     out.push(await deliver(db, emp, kind, r.id, subject, html));
   }
 
+  // Avviso all'admin: nuova richiesta inviata da un dipendente (non quando la inserisce un admin)
+  if (op === "INSERT" && rec && rec.status === "Pending") {
+    let actorIsAdmin = false;
+    if (body.actor && body.actor !== rec.employee_id) {
+      const { data: a } = await db.from("profiles").select("role").eq("id", body.actor).maybeSingle();
+      actorIsAdmin = a?.role === "admin";
+    }
+    if (!actorIsAdmin) out.push(...(await notifyAdminsNewRequest(db, emp, rec)));
+  }
+
   return { sent: out };
+}
+
+// Impostazione "Avviso nuove richieste" (app_settings.admin_new_request):
+// { enabled: true/false, to: "a@x.com, b@y.com" }. Senza indirizzi usa GMAIL_USER.
+async function adminAlertSetting(db: SupabaseClient) {
+  const { data } = await db.from("app_settings").select("value").eq("key", "admin_new_request").maybeSingle();
+  const v = (data?.value ?? {}) as { enabled?: boolean; to?: string };
+  const to = String(v.to || Deno.env.get("NOTIFY_ADMINS") || Deno.env.get("GMAIL_USER") || "")
+    .split(/[,;\s]+/).map((x) => x.trim()).filter((x) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x));
+  return { enabled: v.enabled !== false, to };
+}
+
+async function notifyAdminsNewRequest(db: SupabaseClient, emp: Profile, rec: Leave) {
+  const st = await adminAlertSetting(db);
+  if (!st.enabled || !st.to.length) return [];
+  const what = typeLabel(rec.type);
+  const subject = `Nuova richiesta di ${what}: ${emp.full_name}`;
+  const html = layout("Nuova richiesta da approvare", "HR", [
+    `<strong>${esc(emp.full_name)}</strong> ha inviato una richiesta di <strong>${esc(what)}</strong> ${period(rec)} (${daysTxt(rec)}).`,
+    rec.notes ? `Note: ${esc(rec.notes)}` : "",
+    "Aprila nel portale per approvarla o rifiutarla.",
+  ].filter(Boolean), [
+    ["Dipendente", emp.full_name], ["Tipo", rec.type],
+    ["Periodo", rec.start_date === rec.end_date ? fmtDate(rec.start_date) : `${fmtDate(rec.start_date)} → ${fmtDate(rec.end_date)}`],
+    ["Giorni", fmtDays(rec.working_days)],
+  ], "Avviso automatico del portale HR: si disattiva da Comunicazioni → Email automatiche.");
+  const out: unknown[] = [];
+  for (const to of st.to) {
+    try {
+      await sendMail(to, subject, html);
+      await db.from("notification_log").insert({ employee_id: emp.id, recipient: to, kind: "admin_new_request", ref_key: rec.id, subject, status: "sent" });
+      out.push({ to, status: "sent" });
+    } catch (e) {
+      const error = e instanceof Error ? e.message : String(e);
+      await db.from("notification_log").insert({ employee_id: emp.id, recipient: to, kind: "admin_new_request", ref_key: rec.id, subject, status: "error", error });
+      out.push({ to, status: "error", error });
+    }
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------
