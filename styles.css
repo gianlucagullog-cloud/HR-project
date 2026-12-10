@@ -1058,3 +1058,5 @@ body.no-expenses .module-expenses { display: none !important; }
 /* Avviso nuove richieste (Comunicazioni) */
 .admin-alert-row { display: flex; gap: 10px; margin: 4px 0 8px 28px; flex-wrap: wrap; }
 .admin-alert-row input { flex: 1; min-width: 240px; }
+
+.ghost-button:disabled, .primary-button:disabled { opacity: 0.5; cursor: not-allowed; }
