@@ -978,8 +978,10 @@ function myPastRevenue(me, basePay, n) {
     const full = countWorkingDays(start, end);
     const ratio = full ? countWorkingDays(effStart, end) / full : 1;
     const monthRate = v && Number(v.daily_rate) ? Number(v.daily_rate) : effectiveRate(pay, year);
-    const annual = daily && monthRate ? monthRate * ANNUAL_PAID_DAYS : Number(pay.annualSalary || 0);
-    out.contract += (annual / 12) * ratio;
+    // A giornata: giorni ordinari del mese (19, pro rata sui feriali nel mese di
+    // inizio contratto) × tariffa: stessa base usata per le ferie non godute
+    out.contract += daily && monthRate ? ordinaryDays(pay, ym) * monthRate
+      : (Number(pay.annualSalary || 0) / 12) * ratio;
 
     // Voci del mese: quelle della fattura validata, altrimenti quelle inserite
     const items = v && Array.isArray(v.details?.items) ? v.details.items
