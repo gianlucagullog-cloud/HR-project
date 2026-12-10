@@ -169,6 +169,7 @@ const refs = {
   empQuota: el("empQuota"),
   empNotes: el("empNotes"),
   empModInvoicing: el("empModInvoicing"),
+  empModInvoiceHistory: el("empModInvoiceHistory"),
   empModExpenses: el("empModExpenses"),
   empModEmail: el("empModEmail"),
   empBillingName: el("empBillingName"),
@@ -573,6 +574,8 @@ function normalizeProfile(profile) {
     // Funzioni attivabili per utente (colonne create da supabase_modules_notifications.sql;
     // se non esistono ancora restano attive come prima)
     invoicingEnabled: profile.invoicing_enabled !== false,
+    // Storico fatture ("Le mie fatture"): nascosto finché l'admin non lo attiva
+    invoiceHistoryEnabled: profile.invoice_history_enabled === true,
     expensesEnabled: profile.expenses_enabled !== false,
     emailNotifications: profile.email_notifications !== false,
     modulesAvailable: "invoicing_enabled" in profile
@@ -940,7 +943,10 @@ function renderMyCard() {
        <span class="metric-detail">${generated.length} ${generated.length === 1 ? "mese validato" : "mesi validati"}</span></div>`;
   const invOn = viewerProfile().invoicingEnabled !== false;
   const expOn = viewerProfile().expensesEnabled !== false;
-  if (!invOn) generatedKpi = "";
+  // Storico fatture: visibile solo se attivato dall'admin (l'admin fuori da "Vista dipendente" lo vede sempre)
+  const histOn = viewerProfile().invoiceHistoryEnabled === true ||
+    (state.profile.role === "admin" && !state.previewEmployee);
+  if (!invOn || !histOn) generatedKpi = "";
   const kpis = hasCard ? (fixed
     ? `<div><span class="metric-label">Salario annuo da contratto</span><strong>${pay.annualSalary ? fmtEur(pay.annualSalary) : "-"}</strong></div>
        ${generatedKpi}`
@@ -1107,13 +1113,13 @@ function renderMyCard() {
         <p class="metric-detail">Dati errati o mancanti? Scrivi all'HR per aggiornarli.</p>
       </article>
 
-    <article class="card">
+    ${histOn ? `<article class="card">
       <div class="card-head">
         <h3>Le mie fatture</h3>
         <span class="muted">Totale ${year}: ${fmtEur(yearTotal)}</span>
       </div>
       ${invoices}
-    </article>` : `<article class="card empty-state">La fatturazione non è attiva per il tuo account.</article>`;
+    </article>` : ""}` : `<article class="card empty-state">La fatturazione non è attiva per il tuo account.</article>`;
   }
   if (refs.myExpenses) {
     refs.myExpenses.innerHTML = expOn
@@ -3452,6 +3458,7 @@ function renderEmployeeSheet() {
     refs.empQuota.value = employee.annualQuota ?? DEFAULT_QUOTA;
     refs.empNotes.value = pay.notes;
     if (refs.empModInvoicing) refs.empModInvoicing.checked = employee.invoicingEnabled !== false;
+    if (refs.empModInvoiceHistory) refs.empModInvoiceHistory.checked = employee.invoiceHistoryEnabled === true;
     if (refs.empModExpenses) refs.empModExpenses.checked = employee.expensesEnabled !== false;
     if (refs.empModEmail) refs.empModEmail.checked = employee.emailNotifications !== false;
     refs.empBillingName.value = pay.billingName;
@@ -3984,6 +3991,17 @@ async function saveEmployeeSheet(event) {
       return setStatus(refs.empStatus, /invoicing_enabled|expenses_enabled|email_notifications|column/i.test(res.error.message)
         ? "Scheda salvata, ma le funzioni per utente non sono ancora attive: esegui supabase_modules_notifications.sql su Supabase."
         : `Scheda salvata, ma funzioni utente non aggiornate: ${res.error.message}`, "error");
+    }
+  }
+
+  // Storico fatture visibile al dipendente (default: nascosto)
+  const histOn = Boolean(refs.empModInvoiceHistory?.checked);
+  if (refs.empModInvoiceHistory && histOn !== (employee.invoiceHistoryEnabled === true)) {
+    const res = await supabaseClient.from("profiles").update({ invoice_history_enabled: histOn }).eq("id", employee.id);
+    if (res.error) {
+      return setStatus(refs.empStatus, /invoice_history_enabled|column/i.test(res.error.message)
+        ? "Scheda salvata, ma lo storico fatture non è ancora attivabile: esegui supabase_invoice_history.sql su Supabase."
+        : `Scheda salvata, ma storico fatture non aggiornato: ${res.error.message}`, "error");
     }
   }
 
