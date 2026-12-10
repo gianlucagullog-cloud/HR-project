@@ -960,7 +960,7 @@ async function generateMyInvoice(btn) {
 function myPastRevenue(me, basePay, n) {
   const now = currentYm();
   const out = { total: 0, validated: 0, estimated: 0, estimatedAmount: 0, contract: 0,
-    bonus: 0, refunds: 0, extraDays: 0, leave: 0, daily: false };
+    bonus: 0, oneOff: 0, refunds: 0, extraDays: 0, leave: 0, daily: false };
   const r2 = (x) => Math.round(x * 100) / 100;
   for (let i = 1; i <= n; i++) {
     const ym = ymShift(now, -i);
@@ -970,17 +970,23 @@ function myPastRevenue(me, basePay, n) {
     const effStart = pay.contractStart && pay.contractStart > start ? pay.contractStart : start;
     const daily = pay.payType !== "fixed";
 
-    // Quota da contratto: salario annuo ÷ 12 (pro rata sui giorni lavorativi nel mese di inizio)
+    const v = state.myValidations.find((x) => x.month.slice(0, 7) === ym);
+
+    // Quota da contratto: salario annuo ÷ 12 (pro rata sui giorni lavorativi nel
+    // mese di inizio). A giornata si usa la tariffa applicata in quel mese
+    // (tariffa × 228 ÷ 12), così un cambio di tariffa non falsa il confronto.
     const full = countWorkingDays(start, end);
     const ratio = full ? countWorkingDays(effStart, end) / full : 1;
-    out.contract += (Number(pay.annualSalary || 0) / 12) * ratio;
+    const monthRate = v && Number(v.daily_rate) ? Number(v.daily_rate) : effectiveRate(pay, year);
+    const annual = daily && monthRate ? monthRate * ANNUAL_PAID_DAYS : Number(pay.annualSalary || 0);
+    out.contract += (annual / 12) * ratio;
 
-    // Voci del mese: bonus e rimborsi spese
-    const items = (state.myItems || []).filter((x) => String(x.month).slice(0, 7) === ym);
+    // Voci del mese: quelle della fattura validata, altrimenti quelle inserite
+    const items = v && Array.isArray(v.details?.items) ? v.details.items
+      : (state.myItems || []).filter((x) => String(x.month).slice(0, 7) === ym);
     const sumKind = (k) => items.filter((x) => x.kind === k).reduce((t, x) => t + Number(x.amount || 0), 0);
-    const bonus = sumKind("Bonus"), refunds = sumKind("Rimborso");
-
-    const v = state.myValidations.find((x) => x.month.slice(0, 7) === ym);
+    const bonus = sumKind("Bonus"), oneOff = sumKind("Una tantum"), refunds = sumKind("Rimborso");
+    const paidLeave = sumKind("Ferie pagate");
     let amount, worked, rate = effectiveRate(pay, year);
     if (v) {
       if (Number(v.daily_rate)) rate = Number(v.daily_rate);
@@ -991,14 +997,16 @@ function myPastRevenue(me, basePay, n) {
       // Stima a giorni pieni: tutti i giorni lavorativi del mese × daily rate (fisso: annuo ÷ 12), più bonus e rimborsi
       worked = countWorkingDays(effStart, end);
       const base = daily ? worked * effectiveRate(pay, year) : Number(pay.annualSalary || 0) / 12;
-      amount = r2(base + bonus + refunds);
+      amount = r2(base + bonus + oneOff + refunds + paidLeave);
       if (!(amount > 0)) continue;
       out.estimated++;
       out.estimatedAmount += amount;
     }
     out.total += amount;
     out.bonus += bonus;
+    out.oneOff += oneOff;
     out.refunds += refunds;
+    out.leave += paidLeave;
     if (daily) {
       const extra = worked - ordinaryDays(pay, ym);
       out.daily = true;
@@ -1010,6 +1018,7 @@ function myPastRevenue(me, basePay, n) {
   out.estimatedAmount = r2(out.estimatedAmount);
   out.contract = r2(out.contract);
   out.bonus = r2(out.bonus);
+  out.oneOff = r2(out.oneOff);
   out.refunds = r2(out.refunds);
   out.extraDays = r2(out.extraDays);
   out.diff = r2(out.total - out.contract);
@@ -1017,7 +1026,7 @@ function myPastRevenue(me, basePay, n) {
   // (negativo = ferie godute oltre la quota). Il resto della differenza sono
   // importi modificati a mano dall'HR o arrotondamenti.
   out.leave = r2(out.leave);
-  out.other = r2(out.diff - out.leave - out.bonus - out.refunds);
+  out.other = r2(out.diff - out.leave - out.bonus - out.oneOff - out.refunds);
   return out;
 }
 
@@ -1057,8 +1066,9 @@ function renderMyCard() {
         <span><span class="metric-detail">Ferie non godute${rev.daily ? ` (${rev.extraDays >= 0 ? "+" : "−"}${fmtDays(Math.abs(rev.extraDays))} gg)` : ""}</span>
           <b class="${rev.leave >= 0 ? "is-up" : "is-down"}">${rev.leave >= 0 ? "+" : "−"}${fmtEur(Math.abs(rev.leave))}</b></span>
         ${rev.bonus ? `<span><span class="metric-detail">Bonus</span><b class="is-up">+${fmtEur(rev.bonus)}</b></span>` : ""}
+        ${rev.oneOff ? `<span><span class="metric-detail">Una tantum</span><b class="is-up">+${fmtEur(rev.oneOff)}</b></span>` : ""}
         ${rev.refunds ? `<span><span class="metric-detail">Rimborsi spese</span><b>+${fmtEur(rev.refunds)}</b></span>` : ""}
-        ${Math.abs(rev.other) >= 1 ? `<span><span class="metric-detail">Altro (importi modificati dall'HR)</span><b class="${rev.other >= 0 ? "is-up" : "is-down"}">${rev.other >= 0 ? "+" : "−"}${fmtEur(Math.abs(rev.other))}</b></span>` : ""}
+        ${Math.abs(rev.other) >= 1 ? `<span><span class="metric-detail">Altro (totale fattura modificato a mano)</span><b class="${rev.other >= 0 ? "is-up" : "is-down"}">${rev.other >= 0 ? "+" : "−"}${fmtEur(Math.abs(rev.other))}</b></span>` : ""}
       </span>` : ""}</div>`;
   const kpis = hasCard ? (fixed
     ? `<div><span class="metric-label">Salario annuo da contratto</span><strong>${pay.annualSalary ? fmtEur(pay.annualSalary) : "-"}</strong></div>
