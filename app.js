@@ -1787,13 +1787,13 @@ function renderHistory() {
         const emp = getEmployeeById(r.employeeId);
         return `
           <tr>
-            <td>${escapeHtml(emp?.fullName || "-")}</td>
-            <td>${escapeHtml(r.type)}</td>
-            <td>${formatDate(r.startDate)} → ${formatDate(r.endDate)}</td>
-            <td>${r.workingDays}</td>
-            <td><span class="badge ${r.status}">${STATUS_LABEL[r.status] || r.status}</span>${r.notes && /parzialmente|Revocata/.test(r.notes) ? ` <span class="muted" title="${escapeHtml(r.notes)}">ⓘ</span>` : ""}</td>
-            <td>${formatDate(r.createdAt)}</td>
-            <td class="admin-only">${!isEmployee && r.status === "Approved" ? `
+            <td class="h-emp">${escapeHtml(emp?.fullName || "-")}</td>
+            <td class="h-type">${escapeHtml(r.type)}</td>
+            <td class="h-period">${formatDate(r.startDate)} → ${formatDate(r.endDate)}</td>
+            <td class="h-days" data-label="Giorni">${r.workingDays}</td>
+            <td class="h-status"><span class="badge ${r.status}">${STATUS_LABEL[r.status] || r.status}</span>${r.notes && /parzialmente|Revocata/.test(r.notes) ? ` <span class="muted" title="${escapeHtml(r.notes)}">ⓘ</span>` : ""}</td>
+            <td class="h-created" data-label="Creata">${formatDate(r.createdAt)}</td>
+            <td class="admin-only h-actions">${!isEmployee && r.status === "Approved" ? `
               <div class="user-actions">
                 ${r.halfDay || r.workingDays <= 1 ? "" : `<button type="button" class="action-button neutral" data-hist-action="partial" data-id="${r.id}">Revoca parziale</button>`}
                 <button type="button" class="action-button reject" data-hist-action="revoke" data-id="${r.id}">Revoca</button>

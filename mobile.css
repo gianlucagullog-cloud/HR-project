@@ -61,3 +61,56 @@
   .request-item { padding: 10px 12px; }
   .badge { font-size: 0.7rem; }
 }
+
+/* =====================================================================
+   Storico richieste: su schermi stretti ogni richiesta diventa una
+   scheda, senza scorrimento orizzontale.
+===================================================================== */
+@media (max-width: 760px) {
+  .table-wrap:has(> .history-table) { overflow-x: visible; }
+  .history-table { min-width: 0; }
+  .history-table thead { display: none; }
+  .history-table, .history-table tbody { display: block; width: 100%; }
+
+  .history-table tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "emp    status"
+      "type   type"
+      "period period"
+      "meta   meta"
+      "actions actions";
+    column-gap: 10px; row-gap: 3px;
+    padding: 12px 2px;
+    border-bottom: 1px solid var(--line);
+  }
+  .history-table tbody tr:last-child { border-bottom: 0; }
+  .history-table tbody tr:hover { background: transparent; }
+
+  .history-table td { display: block; padding: 0; border: 0; font-size: 0.85rem; min-width: 0; }
+  .history-table td.empty-state { grid-column: 1 / -1; padding: 16px 0; }
+
+  .history-table .h-emp { grid-area: emp; font-weight: 700; color: var(--ink); }
+  .history-table .h-status { grid-area: status; justify-self: end; white-space: nowrap; }
+  .history-table .h-type { grid-area: type; color: var(--ink-2); }
+  .history-table .h-period { grid-area: period; color: var(--ink-2); }
+
+  /* Giorni e data di creazione sulla stessa riga, piccoli */
+  .history-table .h-days, .history-table .h-created {
+    grid-area: meta; font-size: 0.75rem; color: var(--muted);
+  }
+  .history-table .h-created { justify-self: end; }
+  .history-table .h-days::before, .history-table .h-created::before {
+    content: attr(data-label) ": "; font-weight: 600;
+  }
+
+  .history-table .h-actions { grid-area: actions; }
+  .history-table .h-actions:empty { display: none; }
+  .history-table .h-actions .user-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+
+  /* Filtri: due per riga */
+  .filters-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .filters-grid label { min-width: 0; }
+  .filters-grid input, .filters-grid select { width: 100%; min-width: 0; }
+}
