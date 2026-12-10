@@ -310,12 +310,24 @@ function bindEvents() {
     if (gen) generateMyInvoice(gen);
     const undo = e.target.closest("[data-my-unvalidate]");
     if (undo) cancelMyValidation(undo);
+    if (e.target.closest("#myColorReset")) {
+      saveMyInvoiceColors(myInvoiceTemplate(), null).then(syncMyColorInputs);
+      syncMyColorInputs();
+      setStatus(refs.myInvStatus, "Colori originali del modello ripristinati.", "success");
+    }
     if (e.target.closest("#myBillingEdit")) { state.myBillingEditing = true; renderMyCard(); }
     if (e.target.closest("#myBillingCancel")) { state.myBillingEditing = false; renderMyCard(); }
   });
   // Fatture (dipendente): scelta del modello grafico della fattura
   refs.myInvoices.addEventListener("change", (e) => {
-    if (e.target.id === "myTemplate") saveMyInvoiceTemplate(e.target.value);
+    if (e.target.id === "myTemplate") { saveMyInvoiceTemplate(e.target.value); syncMyColorInputs(); }
+    if (e.target.id === "myColorA" || e.target.id === "myColorB") {
+      saveMyInvoiceColors(myInvoiceTemplate(), {
+        a: document.getElementById("myColorA").value,
+        b: document.getElementById("myColorB").value
+      });
+      setStatus(refs.myInvStatus, "Colori della fattura salvati.", "success");
+    }
   });
   // Fatture (dipendente): salvataggio dei propri dati di fatturazione
   refs.myInvoices.addEventListener("submit", (e) => {
@@ -925,7 +937,7 @@ async function generateMyInvoice(btn) {
   btn.disabled = true;
   setStatus(refs.myInvStatus, "");
   try {
-    const doc = await buildInvoicePdf({ employee: me, pay, v, ym, template: myInvoiceTemplate() });
+    const doc = await buildInvoicePdf({ employee: me, pay, v, ym, template: myInvoiceTemplate(), colors: myInvoiceColors(myInvoiceTemplate()) });
     const surname = (pay.billingName || me.fullName).trim().split(/\s+/).pop().replace(/[^\w-]/g, "");
     doc.save(`${invoiceNumberOf(v, ym).replace(/[^\w.-]+/g, "_")}_${surname}.pdf`);
   } catch (err) {
@@ -1086,6 +1098,12 @@ function renderMyCard() {
             <select id="myTemplate">${Object.entries(INVOICE_TEMPLATES).map(([k, t]) =>
               `<option value="${k}"${k === myInvoiceTemplate() ? " selected" : ""}>${t.label}</option>`).join("")}</select>
           </label>
+          <span class="inv-color-pick" title="Colori del modello scelto">
+            <span>Colori</span>
+            <input type="color" id="myColorA" value="${myInvoiceColors(myInvoiceTemplate()).a}" aria-label="Colore principale" title="Colore principale: intestazione e tabella" />
+            <input type="color" id="myColorB" value="${myInvoiceColors(myInvoiceTemplate()).b}" aria-label="Colore secondario" title="Colore secondario: box del totale e dettagli" />
+            <button type="button" class="link-button" id="myColorReset" title="Torna ai colori originali del modello">Ripristina</button>
+          </span>
           <button type="button" class="primary-button" id="myGenerate">Genera fattura</button>
         </div>
       </div>
@@ -1216,7 +1234,7 @@ async function downloadMyInvoice(id, btn) {
   const ym = v.month.slice(0, 7);
   btn.disabled = true;
   try {
-    const doc = await buildInvoicePdf({ employee: me, pay, v, ym, template: myInvoiceTemplate() });
+    const doc = await buildInvoicePdf({ employee: me, pay, v, ym, template: myInvoiceTemplate(), colors: myInvoiceColors(myInvoiceTemplate()) });
     const surname = (pay.billingName || me.fullName).trim().split(/\s+/).pop().replace(/[^\w-]/g, "");
     doc.save(`${invoiceNumberOf(v, ym).replace(/[^\w.-]+/g, "_")}_${surname}.pdf`);
   } catch (err) {
@@ -4347,12 +4365,58 @@ function invoiceLinesEn(v, ym) {
 // Modelli grafici della fattura (scelti dal dipendente nel tab Fatture)
 // ---------------------------------------------------------------------
 const INVOICE_TEMPLATES = {
-  classic: { label: "Classico" },
+  classic: { label: "Classico",                                        accent: [60, 60, 60],  accent2: [245, 244, 242] },
   modern:  { label: "Moderno",  layout: "band",     font: "helvetica", accent: [11, 23, 48],  accent2: [255, 58, 98] },
-  minimal: { label: "Minimal",  layout: "minimal",  font: "helvetica", accent: [90, 90, 90] },
-  elegant: { label: "Elegante", layout: "centered", font: "times",     accent: [110, 30, 45] },
-  bold:    { label: "Deciso",   layout: "sidebar",  font: "helvetica", accent: [232, 93, 4] }
+  minimal: { label: "Minimal",  layout: "minimal",  font: "helvetica", accent: [90, 90, 90],  accent2: [30, 30, 30] },
+  elegant: { label: "Elegante", layout: "centered", font: "times",     accent: [110, 30, 45], accent2: [110, 30, 45] },
+  bold:    { label: "Deciso",   layout: "sidebar",  font: "helvetica", accent: [232, 93, 4],  accent2: [232, 93, 4] }
 };
+
+// Colori: "principale" (intestazione, tabella) e "secondario" (box del totale,
+// dettagli). Ogni dipendente può personalizzarli per ciascun modello.
+const rgbToHex = (c) => "#" + c.map((x) => x.toString(16).padStart(2, "0")).join("");
+const hexToRgb = (h) => {
+  const m = /^#?([0-9a-f]{6})$/i.exec(h || "");
+  return m ? [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16)) : null;
+};
+// Testo leggibile sopra un colore: bianco sui colori scuri, quasi nero sui chiari
+function contrastText(c) {
+  const [r, g, b] = c.map((x) => { x /= 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.45 ? 30 : 255;
+}
+
+function readMyInvoiceColorsAll() {
+  const own = viewerId() === state.profile?.id;
+  const meta = own ? state.session?.user?.user_metadata?.invoice_colors : null;
+  if (meta && typeof meta === "object") return meta;
+  try { return JSON.parse(localStorage.getItem(`invColors:${viewerId()}`) || "{}") || {}; } catch (_) { return {}; }
+}
+
+function myInvoiceColors(template) {
+  const def = INVOICE_TEMPLATES[template] || INVOICE_TEMPLATES.classic;
+  const saved = readMyInvoiceColorsAll()[template] || {};
+  return {
+    a: hexToRgb(saved.a) ? saved.a : rgbToHex(def.accent),
+    b: hexToRgb(saved.b) ? saved.b : rgbToHex(def.accent2)
+  };
+}
+
+async function saveMyInvoiceColors(template, colors) {
+  const all = { ...readMyInvoiceColorsAll() };
+  if (colors) all[template] = colors; else delete all[template];
+  try { localStorage.setItem(`invColors:${viewerId()}`, JSON.stringify(all)); } catch (_) { /* storage non disponibile */ }
+  if (viewerId() === state.profile?.id && supabaseClient) {
+    const { data, error } = await supabaseClient.auth.updateUser({ data: { invoice_colors: all } });
+    if (!error && data?.user && state.session) state.session.user = data.user;
+  }
+}
+
+function syncMyColorInputs() {
+  const c = myInvoiceColors(myInvoiceTemplate());
+  const a = document.getElementById("myColorA"), b = document.getElementById("myColorB");
+  if (a) a.value = c.a;
+  if (b) b.value = c.b;
+}
 
 function myInvoiceTemplate() {
   const own = viewerId() === state.profile?.id;
@@ -4374,9 +4438,12 @@ async function saveMyInvoiceTemplate(t) {
   setStatus(refs.myInvStatus, `Modello fattura: ${INVOICE_TEMPLATES[t].label}.`, "success");
 }
 
-async function buildInvoicePdf({ employee, pay, v, ym, template = "classic" }) {
-  const t = INVOICE_TEMPLATES[template];
-  if (!t || !t.layout) return buildInvoicePdfClassic({ employee, pay, v, ym });
+async function buildInvoicePdf({ employee, pay, v, ym, template = "classic", colors = null }) {
+  const base = INVOICE_TEMPLATES[template] || INVOICE_TEMPLATES.classic;
+  const t = { ...base,
+    accent: hexToRgb(colors?.a) || base.accent,
+    accent2: hexToRgb(colors?.b) || base.accent2 };
+  if (!t.layout) return buildInvoicePdfClassic({ employee, pay, v, ym, t });
   const JsPDF = await loadPdfLib();
   const doc = new JsPDF({ unit: "pt", format: "a4" });
   drawStyledInvoice(doc, t, { employee, pay, v, ym });
@@ -4385,7 +4452,11 @@ async function buildInvoicePdf({ employee, pay, v, ym, template = "classic" }) {
 
 function drawStyledInvoice(doc, t, { employee, pay, v, ym }) {
   const L = 50, R = 545, W = R - L, PW = 595, PH = 842;
-  const A = t.accent, F = t.font;
+  const A = t.accent, B = t.accent2 || t.accent, F = t.font;
+  const onA = contrastText(A), onB = contrastText(B);
+  const onASoft = onA === 255 ? [200, 206, 220] : 90;
+  // Versione leggibile su fondo bianco (i colori molto chiari vengono scuriti)
+  const ink = (c) => contrastText(c) === 30 ? c.map((x) => Math.round(x * 0.5)) : c;
   const tint = A.map((c) => Math.round(c + (255 - c) * 0.92));
   const total = Number(v.amount) || 0;
   const today = fmtDateEn(new Date());
@@ -4405,12 +4476,12 @@ function drawStyledInvoice(doc, t, { employee, pay, v, ym }) {
   // ---- Intestazione -------------------------------------------------
   if (t.layout === "band") {
     doc.setFillColor(...A).rect(0, 0, PW, 128, "F");
-    doc.setFillColor(...t.accent2).rect(0, 128, PW, 4, "F");
-    font("bold", 28, 255); doc.text("INVOICE", L, 66);
-    font("normal", 10, [200, 206, 220]); doc.text(`# ${no}`, L, 86);
+    doc.setFillColor(...B).rect(0, 128, PW, 4, "F");
+    font("bold", 28, onA); doc.text("INVOICE", L, 66);
+    font("normal", 10, onASoft); doc.text(`# ${no}`, L, 86);
     let iy = 46;
-    font("bold", 10, 255); doc.text(issuerName, R, iy, { align: "right" });
-    font("normal", 8.5, [200, 206, 220]);
+    font("bold", 10, onA); doc.text(issuerName, R, iy, { align: "right" });
+    font("normal", 8.5, onASoft);
     issuerLines.forEach((l) => { iy += 12; doc.text(l, R, iy, { align: "right" }); });
     y = Math.max(iy, 132) + 40;
   } else if (t.layout === "minimal") {
@@ -4418,13 +4489,13 @@ function drawStyledInvoice(doc, t, { employee, pay, v, ym }) {
     font("bold", 11, 30); doc.text(issuerName, L, iy);
     font("normal", 8.5, 120);
     issuerLines.forEach((l) => { iy += 12; doc.text(l, L, iy); });
-    font("normal", 24, 30); doc.text("Invoice", R, 72, { align: "right" });
+    font("normal", 24, ink(A)); doc.text("Invoice", R, 72, { align: "right" });
     font("normal", 9, 130); doc.text(`No. ${no}`, R, 90, { align: "right" });
     y = Math.max(iy, 90) + 22;
     doc.setDrawColor(220).setLineWidth(0.5).line(L, y, R, y);
     y += 34;
   } else if (t.layout === "centered") {
-    font("bold", 20, A); doc.text(issuerName, PW / 2, 68, { align: "center" });
+    font("bold", 20, ink(A)); doc.text(issuerName, PW / 2, 68, { align: "center" });
     font("normal", 8.5, 90);
     const sub = doc.splitTextToSize(issuerLines.join("  ·  "), W);
     let iy = 84;
@@ -4437,21 +4508,21 @@ function drawStyledInvoice(doc, t, { employee, pay, v, ym }) {
     y = iy + 82;
   } else { // sidebar
     doc.setFillColor(...A).rect(0, 0, 20, PH, "F");
-    font("bold", 36, A); doc.text("INVOICE", L, 86);
+    font("bold", 36, ink(A)); doc.text("INVOICE", L, 86);
     font("bold", 10, 60); doc.text(`# ${no}`, L, 106);
     let iy = 58;
     font("bold", 10, 30); doc.text(issuerName, R, iy, { align: "right" });
     font("normal", 8.5, 90);
     issuerLines.forEach((l) => { iy += 12; doc.text(l, R, iy, { align: "right" }); });
     y = Math.max(iy, 110) + 22;
-    doc.setFillColor(...A).rect(L, y, W, 44, "F");
-    font("bold", 10, 255); doc.text("AMOUNT DUE", L + 14, y + 27);
-    font("bold", 18, 255); textEurRight(doc, total, R - 14, y + 29);
+    doc.setFillColor(...B).rect(L, y, W, 44, "F");
+    font("bold", 10, onB); doc.text("AMOUNT DUE", L + 14, y + 27);
+    font("bold", 18, onB); textEurRight(doc, total, R - 14, y + 29);
     y += 80;
   }
 
   // ---- Bill To + date ------------------------------------------------
-  const head = t.layout === "minimal" ? 130 : A;
+  const head = ink(A);
   const billY = y;
   font("bold", 8.5, head); doc.text("BILL TO", L, y);
   font("bold", 10, 30); doc.text(INVOICE_BILL_TO.name, L, y += 15);
@@ -4478,8 +4549,8 @@ function drawStyledInvoice(doc, t, { employee, pay, v, ym }) {
     styles: { font: F, fontSize: 9, cellPadding: { top: 9, bottom: 9, left: 7, right: 7 }, textColor: 40,
       lineColor: t.layout === "sidebar" ? [225, 225, 225] : 230, lineWidth: t.layout === "sidebar" ? 0.5 : 0 },
     headStyles: minimal
-      ? { fillColor: false, textColor: 120, fontStyle: "bold", fontSize: 8 }
-      : { fillColor: A, textColor: 255, fontStyle: "bold", fontSize: 8.5 },
+      ? { fillColor: false, textColor: ink(A), fontStyle: "bold", fontSize: 8 }
+      : { fillColor: A, textColor: onA, fontStyle: "bold", fontSize: 8.5 },
     alternateRowStyles: minimal ? {} : { fillColor: tint },
     columnStyles: {
       0: { cellWidth: 30, halign: "center" },
@@ -4505,17 +4576,17 @@ function drawStyledInvoice(doc, t, { employee, pay, v, ym }) {
   font("bold", 9, 30); textEurRight(doc, total, valX, y);
   y += 16;
   if (minimal) {
-    doc.setDrawColor(30).setLineWidth(0.8).line(330, y, R, y);
-    font("bold", 10, 30); doc.text("Balance due", labelX, y + 22, { align: "right" });
-    font("bold", 14, 30); textEurRight(doc, total, valX, y + 23);
+    doc.setDrawColor(...B).setLineWidth(0.8).line(330, y, R, y);
+    font("bold", 10, ink(B)); doc.text("Balance due", labelX, y + 22, { align: "right" });
+    font("bold", 14, ink(B)); textEurRight(doc, total, valX, y + 23);
   } else if (t.layout === "centered") {
-    doc.setDrawColor(...A).setLineWidth(0.8).rect(330, y, R - 330, 36);
-    font("bold", 11, A); doc.text("Balance due", labelX, y + 23, { align: "right" });
-    font("bold", 13, A); textEurRight(doc, total, valX, y + 23);
+    doc.setDrawColor(...B).setLineWidth(0.8).rect(330, y, R - 330, 36);
+    font("bold", 11, ink(B)); doc.text("Balance due", labelX, y + 23, { align: "right" });
+    font("bold", 13, ink(B)); textEurRight(doc, total, valX, y + 23);
   } else {
-    doc.setFillColor(...(t.accent2 || A)).rect(330, y, R - 330, 36, "F");
-    font("bold", 11, 255); doc.text("Balance due", labelX, y + 23, { align: "right" });
-    font("bold", 13, 255); textEurRight(doc, total, valX, y + 23);
+    doc.setFillColor(...B).rect(330, y, R - 330, 36, "F");
+    font("bold", 11, onB); doc.text("Balance due", labelX, y + 23, { align: "right" });
+    font("bold", 13, onB); textEurRight(doc, total, valX, y + 23);
   }
   y += 86;
 
@@ -4537,7 +4608,7 @@ function drawStyledInvoice(doc, t, { employee, pay, v, ym }) {
   // ---- Piè di pagina -------------------------------------------------------
   if (t.layout === "band") {
     doc.setFillColor(...A).rect(0, PH - 26, PW, 26, "F");
-    font("normal", 7.5, [200, 206, 220]); doc.text(`${issuerName}  ·  ${no}`, PW / 2, PH - 10, { align: "center" });
+    font("normal", 7.5, onASoft); doc.text(`${issuerName}  ·  ${no}`, PW / 2, PH - 10, { align: "center" });
   } else if (t.layout === "centered") {
     doc.setDrawColor(...A).setLineWidth(0.4).line(L, 796, R, 796);
     doc.setLineWidth(1.2).line(L, 799, R, 799);
@@ -4548,7 +4619,7 @@ function drawStyledInvoice(doc, t, { employee, pay, v, ym }) {
   }
 }
 
-async function buildInvoicePdfClassic({ employee, pay, v, ym }) {
+async function buildInvoicePdfClassic({ employee, pay, v, ym, t = INVOICE_TEMPLATES.classic }) {
   const JsPDF = await loadPdfLib();
   const doc = new JsPDF({ unit: "pt", format: "a4" });
   const L = 50, R = 545, W = R - L;
@@ -4599,7 +4670,7 @@ async function buildInvoicePdfClassic({ employee, pay, v, ym }) {
     body: lines.map((l, i) => [String(i + 1), l.desc, fmtNumPdf(l.qty), fmtNumPdf(l.rate), fmtNumPdf(l.amount)]),
     theme: "plain",
     styles: { font: "helvetica", fontSize: 9, cellPadding: { top: 8, bottom: 8, left: 6, right: 6 }, textColor: 40 },
-    headStyles: { fillColor: [60, 60, 60], textColor: 255, fontStyle: "normal", fontSize: 9 },
+    headStyles: { fillColor: t.accent, textColor: contrastText(t.accent), fontStyle: "normal", fontSize: 9 },
     columnStyles: {
       0: { cellWidth: 30, halign: "center" },
       2: { cellWidth: 60, halign: "right" },
@@ -4626,7 +4697,8 @@ async function buildInvoicePdfClassic({ employee, pay, v, ym }) {
   doc.setFont("helvetica", "bold").text("Total", labelX - 10, y, { align: "right" });
   textEurRight(doc, total, valX, y);
   y += 14;
-  doc.setFillColor(245, 244, 242).rect(325, y, R - 325, 32, "F");
+  doc.setFillColor(...t.accent2).rect(325, y, R - 325, 32, "F");
+  doc.setTextColor(contrastText(t.accent2));
   doc.text("Balance Due", labelX - 10, y + 20, { align: "right" });
   textEurRight(doc, total, valX, y + 20);
   y += 90;

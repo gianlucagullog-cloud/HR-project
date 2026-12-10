@@ -1063,3 +1063,11 @@ body.no-expenses .module-expenses { display: none !important; }
 
 .inv-template-pick { display: flex; align-items: center; gap: 6px; }
 .inv-template-pick select { width: auto; }
+
+.inv-color-pick { display: inline-flex; align-items: center; gap: 6px; }
+.inv-color-pick > span { font-size: 0.75rem; color: var(--muted); font-weight: 600; }
+.inv-color-pick input[type="color"] {
+  width: 34px; height: 30px; padding: 2px; border: 1px solid var(--line-strong);
+  border-radius: 8px; background: var(--surface); cursor: pointer;
+}
+.inv-color-pick .link-button { font-size: 0.78rem; }
