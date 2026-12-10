@@ -313,6 +313,10 @@ function bindEvents() {
     if (e.target.closest("#myBillingEdit")) { state.myBillingEditing = true; renderMyCard(); }
     if (e.target.closest("#myBillingCancel")) { state.myBillingEditing = false; renderMyCard(); }
   });
+  // Fatture (dipendente): scelta del modello grafico della fattura
+  refs.myInvoices.addEventListener("change", (e) => {
+    if (e.target.id === "myTemplate") saveMyInvoiceTemplate(e.target.value);
+  });
   // Fatture (dipendente): salvataggio dei propri dati di fatturazione
   refs.myInvoices.addEventListener("submit", (e) => {
     if (e.target.id === "myBillingForm") { e.preventDefault(); saveMyBilling(e.target); }
@@ -921,7 +925,7 @@ async function generateMyInvoice(btn) {
   btn.disabled = true;
   setStatus(refs.myInvStatus, "");
   try {
-    const doc = await buildInvoicePdf({ employee: me, pay, v, ym });
+    const doc = await buildInvoicePdf({ employee: me, pay, v, ym, template: myInvoiceTemplate() });
     const surname = (pay.billingName || me.fullName).trim().split(/\s+/).pop().replace(/[^\w-]/g, "");
     doc.save(`${invoiceNumberOf(v, ym).replace(/[^\w.-]+/g, "_")}_${surname}.pdf`);
   } catch (err) {
@@ -1078,6 +1082,10 @@ function renderMyCard() {
         <h3>Simula / genera fattura</h3>
         <div class="payslip-tools">
           <input type="month" id="myMonth" value="${state.myMonth || currentYm()}" />
+          <label class="inv-template-pick"><span>Modello</span>
+            <select id="myTemplate">${Object.entries(INVOICE_TEMPLATES).map(([k, t]) =>
+              `<option value="${k}"${k === myInvoiceTemplate() ? " selected" : ""}>${t.label}</option>`).join("")}</select>
+          </label>
           <button type="button" class="primary-button" id="myGenerate">Genera fattura</button>
         </div>
       </div>
@@ -1208,7 +1216,7 @@ async function downloadMyInvoice(id, btn) {
   const ym = v.month.slice(0, 7);
   btn.disabled = true;
   try {
-    const doc = await buildInvoicePdf({ employee: me, pay, v, ym });
+    const doc = await buildInvoicePdf({ employee: me, pay, v, ym, template: myInvoiceTemplate() });
     const surname = (pay.billingName || me.fullName).trim().split(/\s+/).pop().replace(/[^\w-]/g, "");
     doc.save(`${invoiceNumberOf(v, ym).replace(/[^\w.-]+/g, "_")}_${surname}.pdf`);
   } catch (err) {
@@ -4326,7 +4334,213 @@ function invoiceLinesEn(v, ym) {
   });
 }
 
-async function buildInvoicePdf({ employee, pay, v, ym }) {
+// ---------------------------------------------------------------------
+// Modelli grafici della fattura (scelti dal dipendente nel tab Fatture)
+// ---------------------------------------------------------------------
+const INVOICE_TEMPLATES = {
+  classic: { label: "Classico" },
+  modern:  { label: "Moderno",  layout: "band",     font: "helvetica", accent: [11, 23, 48],  accent2: [255, 58, 98] },
+  minimal: { label: "Minimal",  layout: "minimal",  font: "helvetica", accent: [90, 90, 90] },
+  elegant: { label: "Elegante", layout: "centered", font: "times",     accent: [110, 30, 45] },
+  bold:    { label: "Deciso",   layout: "sidebar",  font: "helvetica", accent: [232, 93, 4] }
+};
+
+function myInvoiceTemplate() {
+  const own = viewerId() === state.profile?.id;
+  const meta = own ? state.session?.user?.user_metadata?.invoice_template : null;
+  let local = null;
+  try { local = localStorage.getItem(`invTemplate:${viewerId()}`); } catch (_) { /* storage non disponibile */ }
+  const t = meta || local;
+  return INVOICE_TEMPLATES[t] ? t : "classic";
+}
+
+async function saveMyInvoiceTemplate(t) {
+  if (!INVOICE_TEMPLATES[t]) return;
+  try { localStorage.setItem(`invTemplate:${viewerId()}`, t); } catch (_) { /* storage non disponibile */ }
+  // Salvato anche sul profilo di accesso, così vale su ogni dispositivo
+  if (viewerId() === state.profile?.id && supabaseClient) {
+    const { data, error } = await supabaseClient.auth.updateUser({ data: { invoice_template: t } });
+    if (!error && data?.user && state.session) state.session.user = data.user;
+  }
+  setStatus(refs.myInvStatus, `Modello fattura: ${INVOICE_TEMPLATES[t].label}.`, "success");
+}
+
+async function buildInvoicePdf({ employee, pay, v, ym, template = "classic" }) {
+  const t = INVOICE_TEMPLATES[template];
+  if (!t || !t.layout) return buildInvoicePdfClassic({ employee, pay, v, ym });
+  const JsPDF = await loadPdfLib();
+  const doc = new JsPDF({ unit: "pt", format: "a4" });
+  drawStyledInvoice(doc, t, { employee, pay, v, ym });
+  return doc;
+}
+
+function drawStyledInvoice(doc, t, { employee, pay, v, ym }) {
+  const L = 50, R = 545, W = R - L, PW = 595, PH = 842;
+  const A = t.accent, F = t.font;
+  const tint = A.map((c) => Math.round(c + (255 - c) * 0.92));
+  const total = Number(v.amount) || 0;
+  const today = fmtDateEn(new Date());
+  const no = invoiceNumberOf(v, ym);
+  const issuerName = pay.billingName || employee.fullName;
+  const issuerLines = [
+    ...(pay.billingAddress ? pay.billingAddress.split(/\n|,\s*/) : []),
+    pay.taxId,
+    pay.billingEmail || employee.email
+  ].filter(Boolean).map((x) => x.trim()).filter(Boolean);
+  const eur = (x) => `€${fmtNumPdf(x)}`;
+  const font = (style = "normal", size = 9, color = 50) => {
+    doc.setFont(F, style).setFontSize(size);
+    Array.isArray(color) ? doc.setTextColor(...color) : doc.setTextColor(color);
+  };
+  let y;
+
+  // ---- Intestazione -------------------------------------------------
+  if (t.layout === "band") {
+    doc.setFillColor(...A).rect(0, 0, PW, 128, "F");
+    doc.setFillColor(...t.accent2).rect(0, 128, PW, 4, "F");
+    font("bold", 28, 255); doc.text("INVOICE", L, 66);
+    font("normal", 10, [200, 206, 220]); doc.text(`# ${no}`, L, 86);
+    let iy = 46;
+    font("bold", 10, 255); doc.text(issuerName, R, iy, { align: "right" });
+    font("normal", 8.5, [200, 206, 220]);
+    issuerLines.forEach((l) => { iy += 12; doc.text(l, R, iy, { align: "right" }); });
+    y = Math.max(iy, 132) + 40;
+  } else if (t.layout === "minimal") {
+    let iy = 64;
+    font("bold", 11, 30); doc.text(issuerName, L, iy);
+    font("normal", 8.5, 120);
+    issuerLines.forEach((l) => { iy += 12; doc.text(l, L, iy); });
+    font("normal", 24, 30); doc.text("Invoice", R, 72, { align: "right" });
+    font("normal", 9, 130); doc.text(`No. ${no}`, R, 90, { align: "right" });
+    y = Math.max(iy, 90) + 22;
+    doc.setDrawColor(220).setLineWidth(0.5).line(L, y, R, y);
+    y += 34;
+  } else if (t.layout === "centered") {
+    font("bold", 20, A); doc.text(issuerName, PW / 2, 68, { align: "center" });
+    font("normal", 8.5, 90);
+    const sub = doc.splitTextToSize(issuerLines.join("  ·  "), W);
+    let iy = 84;
+    sub.forEach((l) => { doc.text(l, PW / 2, iy, { align: "center" }); iy += 11; });
+    iy += 6;
+    doc.setDrawColor(...A).setLineWidth(1.2).line(L, iy, R, iy);
+    doc.setLineWidth(0.4).line(L, iy + 3, R, iy + 3);
+    font("bold", 15, 30); doc.text("I N V O I C E", PW / 2, iy + 32, { align: "center" });
+    font("normal", 9, 100); doc.text(`No. ${no}`, PW / 2, iy + 47, { align: "center" });
+    y = iy + 82;
+  } else { // sidebar
+    doc.setFillColor(...A).rect(0, 0, 20, PH, "F");
+    font("bold", 36, A); doc.text("INVOICE", L, 86);
+    font("bold", 10, 60); doc.text(`# ${no}`, L, 106);
+    let iy = 58;
+    font("bold", 10, 30); doc.text(issuerName, R, iy, { align: "right" });
+    font("normal", 8.5, 90);
+    issuerLines.forEach((l) => { iy += 12; doc.text(l, R, iy, { align: "right" }); });
+    y = Math.max(iy, 110) + 22;
+    doc.setFillColor(...A).rect(L, y, W, 44, "F");
+    font("bold", 10, 255); doc.text("AMOUNT DUE", L + 14, y + 27);
+    font("bold", 18, 255); doc.text(eur(total), R - 14, y + 29, { align: "right" });
+    y += 80;
+  }
+
+  // ---- Bill To + date ------------------------------------------------
+  const head = t.layout === "minimal" ? 130 : A;
+  const billY = y;
+  font("bold", 8.5, head); doc.text("BILL TO", L, y);
+  font("bold", 10, 30); doc.text(INVOICE_BILL_TO.name, L, y += 15);
+  font("normal", 9, 80);
+  INVOICE_BILL_TO.lines.forEach((l) => doc.text(l, L, y += 13));
+  [["Invoice date", today], ["Terms", "Due on receipt"], ["Due date", today]].forEach(([k, val], i) => {
+    const yy = billY + i * 18;
+    font("bold", 8.5, head); doc.text(k.toUpperCase(), 400, yy, { align: "right" });
+    font("normal", 9, 40); doc.text(val, R, yy, { align: "right" });
+  });
+  y = Math.max(y, billY + 40) + 30;
+
+  // ---- Voci ------------------------------------------------------------
+  const lines = invoiceLinesEn(v, ym);
+  const minimal = t.layout === "minimal";
+  doc.autoTable({
+    startY: y,
+    head: [["#", "Description",
+      { content: "Qty", styles: { halign: "right" } },
+      { content: "Rate", styles: { halign: "right" } },
+      { content: "Amount", styles: { halign: "right" } }]],
+    body: lines.map((l, i) => [String(i + 1), l.desc, fmtNumPdf(l.qty), fmtNumPdf(l.rate), fmtNumPdf(l.amount)]),
+    theme: t.layout === "sidebar" ? "grid" : (minimal ? "plain" : "striped"),
+    styles: { font: F, fontSize: 9, cellPadding: { top: 9, bottom: 9, left: 7, right: 7 }, textColor: 40,
+      lineColor: t.layout === "sidebar" ? [225, 225, 225] : 230, lineWidth: t.layout === "sidebar" ? 0.5 : 0 },
+    headStyles: minimal
+      ? { fillColor: false, textColor: 120, fontStyle: "bold", fontSize: 8 }
+      : { fillColor: A, textColor: 255, fontStyle: "bold", fontSize: 8.5 },
+    alternateRowStyles: minimal ? {} : { fillColor: tint },
+    columnStyles: {
+      0: { cellWidth: 30, halign: "center" },
+      2: { cellWidth: 60, halign: "right" },
+      3: { cellWidth: 75, halign: "right" },
+      4: { cellWidth: 80, halign: "right" }
+    },
+    didDrawCell: (d) => {
+      if (minimal && d.column.index === 0 && (d.section === "head" || d.section === "body")) {
+        doc.setDrawColor(225).setLineWidth(0.5).line(L, d.cell.y + d.cell.height, R, d.cell.y + d.cell.height);
+      }
+    },
+    margin: { left: L, right: PW - R }
+  });
+
+  // ---- Totali ----------------------------------------------------------
+  y = doc.lastAutoTable.finalY + 26;
+  const labelX = 420, valX = R - 8;
+  font("normal", 9, 90); doc.text("Subtotal", labelX, y, { align: "right" });
+  font("normal", 9, 40); doc.text(fmtNumPdf(total), valX, y, { align: "right" });
+  y += 18;
+  font("normal", 9, 90); doc.text("Total", labelX, y, { align: "right" });
+  font("bold", 9, 30); doc.text(eur(total), valX, y, { align: "right" });
+  y += 16;
+  if (minimal) {
+    doc.setDrawColor(30).setLineWidth(0.8).line(330, y, R, y);
+    font("bold", 10, 30); doc.text("Balance due", labelX, y + 22, { align: "right" });
+    font("bold", 14, 30); doc.text(eur(total), valX, y + 23, { align: "right" });
+  } else if (t.layout === "centered") {
+    doc.setDrawColor(...A).setLineWidth(0.8).rect(330, y, R - 330, 36);
+    font("bold", 11, A); doc.text("Balance due", labelX, y + 23, { align: "right" });
+    font("bold", 13, A); doc.text(eur(total), valX, y + 23, { align: "right" });
+  } else {
+    doc.setFillColor(...(t.accent2 || A)).rect(330, y, R - 330, 36, "F");
+    font("bold", 11, 255); doc.text("Balance due", labelX, y + 23, { align: "right" });
+    font("bold", 13, 255); doc.text(eur(total), valX, y + 23, { align: "right" });
+  }
+  y += 86;
+
+  // ---- Pagamento ---------------------------------------------------------
+  font("bold", 8.5, head); doc.text("PAYMENT DETAILS", L, y);
+  y += 16;
+  font("normal", 9.5, 50);
+  [
+    `Account name: ${pay.bankHolder || pay.billingName || employee.fullName}`,
+    pay.bankName ? `Bank: ${pay.bankName}` : null,
+    pay.iban ? `IBAN: ${formatIban(pay.iban)}` : null,
+    pay.bic ? `BIC/SWIFT: ${pay.bic}` : null
+  ].filter(Boolean).forEach((line) => {
+    doc.splitTextToSize(line, W).forEach((x) => { doc.text(x, L, y); y += 13; });
+  });
+  y += 14;
+  font("italic", 9, 120); doc.text("Thank you for your business.", L, y);
+
+  // ---- Piè di pagina -------------------------------------------------------
+  if (t.layout === "band") {
+    doc.setFillColor(...A).rect(0, PH - 26, PW, 26, "F");
+    font("normal", 7.5, [200, 206, 220]); doc.text(`${issuerName}  ·  ${no}`, PW / 2, PH - 10, { align: "center" });
+  } else if (t.layout === "centered") {
+    doc.setDrawColor(...A).setLineWidth(0.4).line(L, 796, R, 796);
+    doc.setLineWidth(1.2).line(L, 799, R, 799);
+    font("normal", 7.5, 120); doc.text(no, PW / 2, 814, { align: "center" });
+  } else {
+    doc.setDrawColor(220).setLineWidth(0.5).line(L, 800, R, 800);
+    font("normal", 7, 150); doc.text("1", R, 814, { align: "right" });
+  }
+}
+
+async function buildInvoicePdfClassic({ employee, pay, v, ym }) {
   const JsPDF = await loadPdfLib();
   const doc = new JsPDF({ unit: "pt", format: "a4" });
   const L = 50, R = 545, W = R - L;

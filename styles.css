@@ -1060,3 +1060,6 @@ body.no-expenses .module-expenses { display: none !important; }
 .admin-alert-row input { flex: 1; min-width: 240px; }
 
 .ghost-button:disabled, .primary-button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.inv-template-pick { display: flex; align-items: center; gap: 6px; }
+.inv-template-pick select { width: auto; }
