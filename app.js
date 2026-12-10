@@ -1152,7 +1152,9 @@ function myBillingCardMarkup(me, pay, dash) {
   return `
       <article class="card">
         <div class="card-head"><h3>Dati di fatturazione</h3>
-          ${canEdit ? `<button type="button" class="ghost-button" id="myBillingEdit">Modifica</button>` : ""}</div>
+          ${canEdit
+            ? `<button type="button" class="ghost-button" id="myBillingEdit">Modifica</button>`
+            : `<button type="button" class="ghost-button" disabled title="Il dipendente vede questo pulsante e può modificare i propri dati. In Vista dipendente non puoi salvare al suo posto: usa la sua scheda in Dipendenti.">Modifica</button>`}</div>
         <dl class="my-dl">
           <dt>Intestatario</dt><dd>${dash(pay.billingName || me.fullName)}</dd>
           <dt>Indirizzo</dt><dd>${dash(pay.billingAddress)}</dd>
@@ -1164,7 +1166,7 @@ function myBillingCardMarkup(me, pay, dash) {
           <dt>BIC / SWIFT</dt><dd>${dash(pay.bic)}</dd>
         </dl>
         <p class="status-message" id="myBillingStatus"></p>
-        <p class="metric-detail">${canEdit ? "Controlla che i dati siano corretti: puoi aggiornarli con Modifica." : "In Vista dipendente puoi solo consultare i dati di un altro utente."}</p>
+        <p class="metric-detail">${canEdit ? "Controlla che i dati siano corretti: puoi aggiornarli con Modifica." : "Anteprima: il dipendente vede il pulsante Modifica attivo e può aggiornare da solo questi dati. Da qui non puoi salvarli al suo posto: per farlo usa la sua scheda in Dipendenti."}</p>
       </article>`;
 }
 
