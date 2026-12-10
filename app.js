@@ -4319,7 +4319,7 @@ function invoiceNumberOf(v, ym) {
   return (v.details && v.details.invoice_number) || invoiceNumber(ym);
 }
 
-// Righe in inglese per il template "Tax Invoice"
+// Righe in inglese per i modelli di fattura
 function invoiceLinesEn(v, ym) {
   const period = monthNameEn(ym);
   return invoiceLines(v).map((l, idx) => {
@@ -4559,7 +4559,7 @@ async function buildInvoicePdfClassic({ employee, pay, v, ym }) {
   ].filter(Boolean).forEach((line) => { y += 12; doc.text(line.trim(), L, y); });
 
   // Intestazione a destra
-  doc.setFont("helvetica", "normal").setFontSize(30).setTextColor(20).text("TAX INVOICE", R, 80, { align: "right" });
+  doc.setFont("helvetica", "normal").setFontSize(30).setTextColor(20).text("INVOICE", R, 80, { align: "right" });
   doc.setFont("helvetica", "bold").setFontSize(9).setTextColor(40).text(`# ${invoiceNumberOf(v, ym)}`, R, 98, { align: "right" });
   doc.setFontSize(8).text("Balance Due", R, 128, { align: "right" });
   doc.setFontSize(12).text(`€${fmtNumPdf(total)}`, R, 144, { align: "right" });
