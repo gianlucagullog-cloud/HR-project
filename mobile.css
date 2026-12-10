@@ -114,3 +114,84 @@
   .filters-grid label { min-width: 0; }
   .filters-grid input, .filters-grid select { width: 100%; min-width: 0; }
 }
+
+/* =====================================================================
+   Tutte le altre tabelle: su schermi stretti ogni riga diventa una
+   scheda con "etichetta → valore" (etichette messe da app.js).
+   Il menu va a capo invece di scorrere.
+===================================================================== */
+@media (max-width: 760px) {
+  .main-nav {
+    flex-wrap: wrap; overflow-x: visible;
+    -webkit-mask-image: none; mask-image: none;
+  }
+  .nav-item { flex: 0 0 auto; }
+
+  .table-wrap:has(> table.stack),
+  .cal-scroll:has(> table.stack) { overflow-x: visible; }
+
+  table.stack { display: block; width: 100%; min-width: 0 !important; }
+  table.stack thead { display: none; }
+  table.stack tbody, table.stack tfoot { display: block; width: 100%; }
+
+  table.stack tr {
+    display: block;
+    padding: 10px 2px;
+    border-bottom: 1px solid var(--line);
+  }
+  table.stack tbody tr:last-child { border-bottom: 0; }
+  table.stack tfoot tr {
+    background: var(--surface-2);
+    border-radius: 10px;
+    padding: 10px;
+    margin-top: 8px;
+    border: 0;
+  }
+
+  table.stack td, table.stack th {
+    display: block;
+    position: relative;
+    width: auto;
+    min-width: 0 !important;
+    padding: 3px 0 3px 46%;
+    border: 0;
+    text-align: right;
+    white-space: normal;
+    font-size: 0.82rem;
+    background: transparent;
+    height: auto;
+  }
+  table.stack td::before, table.stack th::before {
+    content: attr(data-label);
+    position: absolute;
+    left: 0; top: 3px;
+    width: 44%;
+    text-align: left;
+    color: var(--muted);
+    font-size: 0.74rem;
+    font-weight: 600;
+    white-space: normal;
+  }
+
+  /* Prima cella = titolo della scheda */
+  table.stack .stack-title {
+    padding: 0 0 4px;
+    text-align: left;
+    font-weight: 700;
+    font-size: 0.9rem;
+    color: var(--ink);
+  }
+  table.stack .stack-title::before { content: none; }
+
+  /* Celle senza titolo di colonna (es. pulsanti) e righe a tutta larghezza */
+  table.stack .stack-nolabel, table.stack .stack-full {
+    padding-left: 0; text-align: left;
+  }
+  table.stack .stack-nolabel::before, table.stack .stack-full::before { content: none; }
+  table.stack .stack-empty { display: none; }
+
+  table.stack .dir-sub { display: block; }
+  table.stack .user-actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-start; }
+  table.stack td input, table.stack td select { max-width: 100%; width: 100%; }
+  table.stack .dir-hide-cell { padding-left: 0; text-align: left; }
+}

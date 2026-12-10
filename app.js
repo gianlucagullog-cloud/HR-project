@@ -5485,3 +5485,84 @@ async function renderExtraDaysView(reload) {
     </table></div>
     <p class="muted cost-note">Calcolo sui mesi del ${year} con fattura validata (o giorni lavorati inseriti a mano). Giorni ordinari = 228 l'anno (19 al mese, pro quota dall'inizio contratto): è la base del compenso annuo (tariffa × 228). Giorni extra = fatturati − ordinari. Di questi: oltre il monte = giorni fatturati oltre i giorni feriali del mese (lun-ven, festivi inclusi: i festivi sono giorni lavorativi dentro i 228); ferie non godute = il resto. Ferie spettanti = quota annua pro quota; godute = spettanti − non godute. Valore = giorni × tariffa media delle fatture del periodo. Totale extra = valore giorni extra + bonus extra delle fatture validate.</p>`;
 }
+
+// =====================================================================
+// TABELLE IN SCHEDE (schermi stretti)
+// A ogni cella viene dato come etichetta il titolo della sua colonna:
+// mobile.css la mostra quando, su schermi stretti, le righe diventano
+// schede. Vale per tutte le tabelle tranne il calendario e lo storico
+// (che ha un layout dedicato).
+// =====================================================================
+(function stackTables() {
+  const SKIP = ".cal-table, .history-table";
+
+  function headerLabels(table) {
+    const rows = table.tHead ? [...table.tHead.rows] : [];
+    const grid = [];
+    rows.forEach((tr, r) => {
+      grid[r] = grid[r] || [];
+      let c = 0;
+      [...tr.cells].forEach((cell) => {
+        while (grid[r][c] !== undefined) c++;
+        const text = cell.textContent.replace(/\s+/g, " ").trim();
+        for (let i = 0; i < (cell.rowSpan || 1); i++) {
+          for (let j = 0; j < (cell.colSpan || 1); j++) {
+            grid[r + i] = grid[r + i] || [];
+            grid[r + i][c + j] = text;
+          }
+        }
+        c += cell.colSpan || 1;
+      });
+    });
+    const cols = Math.max(0, ...grid.map((g) => g.length));
+    const labels = [];
+    for (let c = 0; c < cols; c++) {
+      const parts = [];
+      grid.forEach((g) => { const t = g[c]; if (t && !parts.includes(t)) parts.push(t); });
+      labels[c] = parts.join(" – ");
+    }
+    return labels;
+  }
+
+  function label(table) {
+    if (table.matches(SKIP)) return;
+    table.classList.add("stack");
+    const labels = headerLabels(table);
+    const bodies = [...table.tBodies, ...(table.tFoot ? [table.tFoot] : [])];
+    bodies.forEach((body) => [...body.rows].forEach((tr) => {
+      const cells = [...tr.cells];
+      if (cells.length === 1 && (cells[0].colSpan || 1) > 1) {
+        cells[0].classList.add("stack-full");
+        return;
+      }
+      let c = 0;
+      cells.forEach((cell, i) => {
+        const l = labels[c] || "";
+        if (i === 0) cell.classList.add("stack-title");
+        else if (l) cell.dataset.label = l;
+        else cell.classList.add("stack-nolabel");
+        if (!cell.textContent.trim() && !cell.querySelector("input, select, button, textarea, img, svg")) {
+          cell.classList.add("stack-empty");
+        }
+        c += cell.colSpan || 1;
+      });
+    }));
+  }
+
+  let queued = false;
+  function run() {
+    queued = false;
+    document.querySelectorAll("table").forEach(label);
+  }
+  function schedule() {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(run);
+  }
+  const start = () => {
+    run();
+    new MutationObserver(schedule).observe(document.body, { childList: true, subtree: true });
+  };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
+  else start();
+})();
