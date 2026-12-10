@@ -4368,11 +4368,11 @@ function invoiceLinesEn(v, ym) {
 // Modelli grafici della fattura (scelti dal dipendente nel tab Fatture)
 // ---------------------------------------------------------------------
 const INVOICE_TEMPLATES = {
-  classic: { label: "Classico",                                        accent: [60, 60, 60],  accent2: [245, 244, 242] },
-  modern:  { label: "Moderno",  layout: "band",     font: "helvetica", accent: [11, 23, 48],  accent2: [255, 58, 98] },
-  minimal: { label: "Minimal",  layout: "minimal",  font: "helvetica", accent: [90, 90, 90],  accent2: [30, 30, 30] },
-  elegant: { label: "Elegante", layout: "centered", font: "times",     accent: [110, 30, 45], accent2: [110, 30, 45] },
-  bold:    { label: "Deciso",   layout: "sidebar",  font: "helvetica", accent: [232, 93, 4],  accent2: [232, 93, 4] }
+  classic: { label: "Casino",                                          accent: [60, 60, 60],  accent2: [245, 244, 242] },
+  modern:  { label: "Sport",    layout: "band",     font: "helvetica", accent: [11, 23, 48],  accent2: [255, 58, 98] },
+  minimal: { label: "Tipster",  layout: "minimal",  font: "helvetica", accent: [90, 90, 90],  accent2: [30, 30, 30] },
+  elegant: { label: "Jackpot",  layout: "centered", font: "times",     accent: [110, 30, 45], accent2: [110, 30, 45] },
+  bold:    { label: "Poker",    layout: "sidebar",  font: "helvetica", accent: [232, 93, 4],  accent2: [232, 93, 4] }
 };
 
 // Colori: "principale" (intestazione, tabella) e "secondario" (box del totale,
