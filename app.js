@@ -959,43 +959,57 @@ async function generateMyInvoice(btn) {
 // Per i compensi fissi la stima è salario annuo ÷ 12.
 function myPastRevenue(me, basePay, n) {
   const now = currentYm();
-  const out = { total: 0, validated: 0, estimated: 0, estimatedAmount: 0, contract: 0 };
+  const out = { total: 0, validated: 0, estimated: 0, estimatedAmount: 0, contract: 0,
+    bonus: 0, refunds: 0, extraDays: 0, daily: false };
+  const r2 = (x) => Math.round(x * 100) / 100;
   for (let i = 1; i <= n; i++) {
     const ym = ymShift(now, -i);
-    // Quota da contratto del mese: salario annuo ÷ 12 (pro rata sui giorni
-    // lavorativi nel mese in cui inizia il contratto)
-    {
-      const cp = payAt(me.id, basePay, ym);
-      const mb = monthBounds(ym);
-      if (!(cp.contractStart && cp.contractStart > mb.end)) {
-        const full = countWorkingDays(mb.start, mb.end);
-        const from = cp.contractStart && cp.contractStart > mb.start ? cp.contractStart : mb.start;
-        const ratio = full ? countWorkingDays(from, mb.end) / full : 1;
-        out.contract += (Number(cp.annualSalary || 0) / 12) * ratio;
-      }
-    }
-    const v = state.myValidations.find((x) => x.month.slice(0, 7) === ym);
-    if (v) {
-      out.total += Number(v.amount || 0);
-      out.validated++;
-      continue;
-    }
     const pay = payAt(me.id, basePay, ym);
     const { year, start, end } = monthBounds(ym);
     if (pay.contractStart && pay.contractStart > end) continue; // contratto non ancora iniziato
     const effStart = pay.contractStart && pay.contractStart > start ? pay.contractStart : start;
-    const amount = pay.payType === "fixed"
-      ? Math.round((Number(pay.annualSalary || 0) / 12) * 100) / 100
-      : Math.round(countWorkingDays(effStart, end) * effectiveRate(pay, year) * 100) / 100;
-    if (!(amount > 0)) continue;
+    const daily = pay.payType !== "fixed";
+
+    // Quota da contratto: salario annuo ÷ 12 (pro rata sui giorni lavorativi nel mese di inizio)
+    const full = countWorkingDays(start, end);
+    const ratio = full ? countWorkingDays(effStart, end) / full : 1;
+    out.contract += (Number(pay.annualSalary || 0) / 12) * ratio;
+
+    // Voci del mese: bonus e rimborsi spese
+    const items = (state.myItems || []).filter((x) => String(x.month).slice(0, 7) === ym);
+    const sumKind = (k) => items.filter((x) => x.kind === k).reduce((t, x) => t + Number(x.amount || 0), 0);
+    const bonus = sumKind("Bonus"), refunds = sumKind("Rimborso");
+
+    const v = state.myValidations.find((x) => x.month.slice(0, 7) === ym);
+    let amount, worked;
+    if (v) {
+      amount = Number(v.amount || 0);
+      worked = v.worked_days != null && v.worked_days !== "" ? Number(v.worked_days) : countWorkingDays(effStart, end);
+      out.validated++;
+    } else {
+      // Stima a giorni pieni: tutti i giorni lavorativi del mese × daily rate (fisso: annuo ÷ 12), più bonus e rimborsi
+      worked = countWorkingDays(effStart, end);
+      const base = daily ? worked * effectiveRate(pay, year) : Number(pay.annualSalary || 0) / 12;
+      amount = r2(base + bonus + refunds);
+      if (!(amount > 0)) continue;
+      out.estimated++;
+      out.estimatedAmount += amount;
+    }
     out.total += amount;
-    out.estimated++;
-    out.estimatedAmount += amount;
+    out.bonus += bonus;
+    out.refunds += refunds;
+    if (daily) { out.daily = true; out.extraDays += worked - ordinaryDays(pay, ym); }
   }
-  out.total = Math.round(out.total * 100) / 100;
-  out.estimatedAmount = Math.round(out.estimatedAmount * 100) / 100;
-  out.contract = Math.round(out.contract * 100) / 100;
-  out.diff = Math.round((out.total - out.contract) * 100) / 100;
+  out.total = r2(out.total);
+  out.estimatedAmount = r2(out.estimatedAmount);
+  out.contract = r2(out.contract);
+  out.bonus = r2(out.bonus);
+  out.refunds = r2(out.refunds);
+  out.extraDays = r2(out.extraDays);
+  out.diff = r2(out.total - out.contract);
+  // Il resto della differenza viene dai giorni: fatturati oltre i 19 ordinari al mese
+  // (ferie non godute) o sotto (ferie godute oltre la quota)
+  out.leave = r2(out.diff - out.bonus - out.refunds);
   return out;
 }
 
@@ -1030,7 +1044,13 @@ function renderMyCard() {
       <span class="metric-detail">${rev.validated} ${rev.validated === 1 ? "validato" : "validati"}${rev.estimated
         ? ` · ${rev.estimated} ${rev.estimated === 1 ? "stimato" : "stimati"} a giorni pieni (${fmtEur(rev.estimatedAmount)})` : ""}</span>
       ${rev.contract > 0 ? `<span class="my-rev-diff ${rev.diff >= 0 ? "is-up" : "is-down"}">${rev.diff >= 0 ? "+" : "−"}${fmtEur(Math.abs(rev.diff))}
-        <span class="metric-detail">rispetto al contratto nello stesso periodo (${fmtEur(rev.contract)})</span></span>` : ""}</div>`;
+        <span class="metric-detail">rispetto al contratto nello stesso periodo (${fmtEur(rev.contract)})</span></span>
+      <span class="my-rev-split">
+        <span><span class="metric-detail">Ferie non godute${rev.daily ? ` (${rev.extraDays >= 0 ? "+" : "−"}${fmtDays(Math.abs(rev.extraDays))} gg)` : ""}</span>
+          <b class="${rev.leave >= 0 ? "is-up" : "is-down"}">${rev.leave >= 0 ? "+" : "−"}${fmtEur(Math.abs(rev.leave))}</b></span>
+        <span><span class="metric-detail">Bonus</span><b class="is-up">+${fmtEur(rev.bonus)}</b></span>
+        ${rev.refunds ? `<span><span class="metric-detail">Rimborsi spese</span><b>+${fmtEur(rev.refunds)}</b></span>` : ""}
+      </span>` : ""}</div>`;
   const kpis = hasCard ? (fixed
     ? `<div><span class="metric-label">Salario annuo da contratto</span><strong>${pay.annualSalary ? fmtEur(pay.annualSalary) : "-"}</strong></div>
        ${revKpi}
