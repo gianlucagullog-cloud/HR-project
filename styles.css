@@ -1099,3 +1099,6 @@ body.no-expenses .module-expenses { display: none !important; }
   padding: 10px 14px; border-top: 1px solid var(--line);
 }
 .inv-color-pick input[type="color"] { width: 34px; height: 30px; padding: 2px; border-radius: 6px; cursor: pointer; }
+
+.my-rev-kpi select { width: auto; padding: 1px 4px; font-size: inherit; font-weight: 700; border-radius: 6px; margin: 0 2px; }
+.my-rev-kpi .metric-detail { max-width: 260px; }

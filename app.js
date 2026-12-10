@@ -331,6 +331,10 @@ function bindEvents() {
       refreshInvoicePreview();
     }
   });
+  // La mia scheda: periodo del fatturato (3/6/9/12 mesi)
+  refs.myCard?.addEventListener("change", (e) => {
+    if (e.target.id === "myRevMonths") { state.myRevMonths = Number(e.target.value); renderMyCard(); }
+  });
   // Fatture (dipendente): salvataggio dei propri dati di fatturazione
   refs.myInvoices.addEventListener("submit", (e) => {
     if (e.target.id === "myBillingForm") { e.preventDefault(); saveMyBilling(e.target); }
@@ -949,6 +953,38 @@ async function generateMyInvoice(btn) {
   }
 }
 
+// Fatturato degli ultimi N mesi chiusi (mese corrente escluso): importo
+// validato dove c'è, altrimenti stima con tutti i giorni lavorativi del
+// mese (lun-ven esclusi festivi, dall'inizio contratto) × daily rate.
+// Per i compensi fissi la stima è salario annuo ÷ 12.
+function myPastRevenue(me, basePay, n) {
+  const now = currentYm();
+  const out = { total: 0, validated: 0, estimated: 0, estimatedAmount: 0 };
+  for (let i = 1; i <= n; i++) {
+    const ym = ymShift(now, -i);
+    const v = state.myValidations.find((x) => x.month.slice(0, 7) === ym);
+    if (v) {
+      out.total += Number(v.amount || 0);
+      out.validated++;
+      continue;
+    }
+    const pay = payAt(me.id, basePay, ym);
+    const { year, start, end } = monthBounds(ym);
+    if (pay.contractStart && pay.contractStart > end) continue; // contratto non ancora iniziato
+    const effStart = pay.contractStart && pay.contractStart > start ? pay.contractStart : start;
+    const amount = pay.payType === "fixed"
+      ? Math.round((Number(pay.annualSalary || 0) / 12) * 100) / 100
+      : Math.round(countWorkingDays(effStart, end) * effectiveRate(pay, year) * 100) / 100;
+    if (!(amount > 0)) continue;
+    out.total += amount;
+    out.estimated++;
+    out.estimatedAmount += amount;
+  }
+  out.total = Math.round(out.total * 100) / 100;
+  out.estimatedAmount = Math.round(out.estimatedAmount * 100) / 100;
+  return out;
+}
+
 function renderMyCard() {
   if (!refs.myCard || !state.profile) return;
   const me = myEmployee();
@@ -971,11 +1007,21 @@ function renderMyCard() {
   const histOn = viewerProfile().invoiceHistoryEnabled === true ||
     (state.profile.role === "admin" && !state.previewEmployee);
   if (!invOn || !histOn) generatedKpi = "";
+  const revN = [3, 6, 9, 12].includes(state.myRevMonths) ? state.myRevMonths : 12;
+  const rev = myPastRevenue(me, pay, revN);
+  const revKpi = `<div class="my-rev-kpi"><span class="metric-label">Fatturato ultimi
+      <select id="myRevMonths" aria-label="Periodo">${[3, 6, 9, 12].map((n) =>
+        `<option value="${n}"${n === revN ? " selected" : ""}>${n}</option>`).join("")}</select> mesi</span>
+      <strong>${fmtEur(rev.total)}</strong>
+      <span class="metric-detail">${rev.validated} ${rev.validated === 1 ? "validato" : "validati"}${rev.estimated
+        ? ` · ${rev.estimated} ${rev.estimated === 1 ? "stimato" : "stimati"} a giorni pieni (${fmtEur(rev.estimatedAmount)})` : ""}</span></div>`;
   const kpis = hasCard ? (fixed
     ? `<div><span class="metric-label">Salario annuo da contratto</span><strong>${pay.annualSalary ? fmtEur(pay.annualSalary) : "-"}</strong></div>
+       ${revKpi}
        ${generatedKpi}`
     : `<div><span class="metric-label">Daily rate</span><strong>${pay.dailyRate ? fmtEur(pay.dailyRate) : "-"}</strong></div>
        <div><span class="metric-label">Salario annuo da contratto</span><strong>${pay.annualSalary ? fmtEur(pay.annualSalary) : "-"}</strong></div>
+       ${revKpi}
        ${generatedKpi}`) : generatedKpi;
 
   // "Le mie fatture": tutti i 12 mesi dell'anno corrente con giorni lavorativi
