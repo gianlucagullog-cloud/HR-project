@@ -1,0 +1,63 @@
+/* =====================================================================
+   Versione mobile compatta (telefoni). Caricato per ultimo.
+===================================================================== */
+@media (max-width: 640px) {
+  html, body { font-size: 14px; }
+
+  /* Intestazione: una sola riga, bassa */
+  .site-header-inner { padding: 8px 12px; gap: 8px; flex-wrap: nowrap; }
+  .brand-logo { height: 18px; width: auto; }
+  .header-session { gap: 6px; flex-wrap: nowrap; min-width: 0; }
+  .user-chip { display: none; }
+  .site-header .ghost-button { padding: 5px 10px; font-size: 0.78rem; white-space: nowrap; }
+
+  /* Menu: più piccolo, scorrevole, con sfumatura a destra */
+  .main-nav {
+    top: 44px; margin-bottom: 14px; padding: 4px; border-radius: 12px;
+    flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch;
+    -webkit-mask-image: linear-gradient(90deg, #000 85%, transparent);
+            mask-image: linear-gradient(90deg, #000 85%, transparent);
+  }
+  .main-nav.at-end { -webkit-mask-image: none; mask-image: none; }
+  .nav-item { padding: 6px 11px; font-size: 0.8rem; white-space: nowrap; flex: 0 0 auto; }
+
+  /* Spazi generali */
+  .shell { padding: 12px 10px 40px; }
+  .view-panel.is-active { gap: 12px; }
+  .page-head { gap: 8px; }
+  .page-head h1 { font-size: 1.25rem; }
+  .page-head p, .page-head .muted { font-size: 0.82rem; }
+  .card { padding: 14px; border-radius: 12px; }
+  .card-head { gap: 8px; }
+  .card-head h2, .card h2 { font-size: 1.05rem; }
+  .card-head h3 { font-size: 0.95rem; }
+
+  /* KPI: due per riga, compatti */
+  .metrics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .metric-card { padding: 10px 12px 12px; border-radius: 12px; }
+  .metric-label { font-size: 0.62rem; letter-spacing: 0.05em; }
+  .metric-value { font-size: 1.35rem; margin: 4px 0 2px; }
+  .metric-detail { font-size: 0.72rem; line-height: 1.3; }
+  .leave-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+
+  /* Filtro periodo: Dal / Al sulla stessa riga */
+  .period-panel { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 8px 10px; }
+  .period-panel > label:first-child { grid-column: 1 / -1; }
+  .period-panel label { min-width: 0; }
+
+  /* Campi e pulsanti */
+  input, select, textarea { padding: 8px 10px; font-size: 16px; } /* 16px: evita lo zoom automatico su iPhone */
+  label > span { font-size: 0.75rem; }
+  .primary-button, .ghost-button, .action-button { padding: 8px 12px; font-size: 0.85rem; }
+  .request-form { gap: 10px; }
+
+  /* Banner "Vista dipendente" */
+  .preview-banner { padding: 8px 10px; font-size: 0.8rem; gap: 8px; }
+  .preview-as select { min-width: 0; width: 100%; }
+  .preview-actions { width: 100%; }
+
+  /* Tabelle e liste */
+  th, td { font-size: 0.78rem; }
+  .request-item { padding: 10px 12px; }
+  .badge { font-size: 0.7rem; }
+}

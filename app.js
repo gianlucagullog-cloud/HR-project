@@ -1279,6 +1279,22 @@ function syncViewUI() {
   refs.panels.forEach((p) => {
     p.classList.toggle("is-active", p.dataset.view === state.activeView);
   });
+  syncNavScroll(true);
+}
+
+// Menu su telefono: porta in vista la voce attiva e toglie la sfumatura a fine scorrimento
+function syncNavScroll(center) {
+  document.querySelectorAll(".main-nav").forEach((nav) => {
+    if (!nav.dataset.scrollWired) {
+      nav.dataset.scrollWired = "1";
+      nav.addEventListener("scroll", () => syncNavScroll(false), { passive: true });
+    }
+    const active = nav.querySelector(".nav-item.is-active");
+    if (center && active && nav.scrollWidth > nav.clientWidth) {
+      nav.scrollLeft = active.offsetLeft - (nav.clientWidth - active.offsetWidth) / 2;
+    }
+    nav.classList.toggle("at-end", nav.scrollLeft + nav.clientWidth >= nav.scrollWidth - 4);
+  });
 }
 
 // =====================================================================
