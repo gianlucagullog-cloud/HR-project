@@ -310,6 +310,12 @@ function bindEvents() {
     if (gen) generateMyInvoice(gen);
     const undo = e.target.closest("[data-my-unvalidate]");
     if (undo) cancelMyValidation(undo);
+    if (e.target.closest("#myBillingEdit")) { state.myBillingEditing = true; renderMyCard(); }
+    if (e.target.closest("#myBillingCancel")) { state.myBillingEditing = false; renderMyCard(); }
+  });
+  // Fatture (dipendente): salvataggio dei propri dati di fatturazione
+  refs.myInvoices.addEventListener("submit", (e) => {
+    if (e.target.id === "myBillingForm") { e.preventDefault(); saveMyBilling(e.target); }
   });
   // Fatture (dipendente): simulazione fattura (mese, numero, descrizione)
   refs.myInvoices.addEventListener("input", (e) => {
@@ -1098,20 +1104,7 @@ function renderMyCard() {
       <div id="mySimBody"></div>
     </article>
 
-      <article class="card">
-        <div class="card-head"><h3>Dati di fatturazione</h3></div>
-        <dl class="my-dl">
-          <dt>Intestatario</dt><dd>${dash(pay.billingName || me.fullName)}</dd>
-          <dt>Indirizzo</dt><dd>${dash(pay.billingAddress)}</dd>
-          <dt>P.IVA / C.F.</dt><dd>${dash(pay.taxId)}</dd>
-          <dt>Email fatture</dt><dd>${dash(pay.billingEmail || me.email)}</dd>
-          <dt>Intestatario conto</dt><dd>${dash(pay.bankHolder || pay.billingName)}</dd>
-          <dt>Banca</dt><dd>${dash(pay.bankName)}</dd>
-          <dt>IBAN</dt><dd>${pay.iban ? escapeHtml(formatIban(pay.iban)) : `<span class="muted">-</span>`}</dd>
-          <dt>BIC / SWIFT</dt><dd>${dash(pay.bic)}</dd>
-        </dl>
-        <p class="metric-detail">Dati errati o mancanti? Scrivi all'HR per aggiornarli.</p>
-      </article>
+      ${myBillingCardMarkup(me, pay, dash)}
 
     ${histOn ? `<article class="card">
       <div class="card-head">
@@ -1127,6 +1120,82 @@ function renderMyCard() {
       : `<article class="card empty-state">I rimborsi spese non sono attivi per il tuo account.</article>`;
   }
   renderMySim();
+}
+
+// "Dati di fatturazione" nel tab Fatture del dipendente: lettura + modifica dei propri dati
+function myBillingCardMarkup(me, pay, dash) {
+  // In "Vista dipendente" su un altro utente l'admin non può salvare al suo posto (la modifica va sul proprio profilo)
+  const canEdit = viewerId() === state.profile.id;
+  const v = (x) => escapeHtml(x || "");
+  if (canEdit && state.myBillingEditing) {
+    return `
+      <article class="card">
+        <div class="card-head"><h3>Dati di fatturazione</h3></div>
+        <form id="myBillingForm" class="pay-item-form my-billing-form" autocomplete="off">
+          <label class="grow"><span>Intestatario (nome e cognome)</span><input name="billing_name" maxlength="200" value="${v(pay.billingName || me.fullName)}" /></label>
+          <label class="grow"><span>Email per le fatture</span><input type="email" name="billing_email" maxlength="200" value="${v(pay.billingEmail || me.email)}" /></label>
+          <label class="full"><span>Indirizzo</span><textarea name="billing_address" rows="2" maxlength="500" placeholder="Via, numero civico, CAP, città, provincia, paese">${v(pay.billingAddress)}</textarea></label>
+          <label class="grow"><span>P.IVA / C.F.</span><input name="tax_id" maxlength="40" value="${v(pay.taxId)}" /></label>
+          <label class="grow"><span>Intestatario conto</span><input name="bank_holder" maxlength="200" value="${v(pay.bankHolder)}" /></label>
+          <label class="grow"><span>Banca</span><input name="bank_name" maxlength="200" value="${v(pay.bankName)}" /></label>
+          <label class="grow"><span>IBAN</span><input name="iban" maxlength="42" value="${v(pay.iban ? formatIban(pay.iban) : "")}" /></label>
+          <label><span>BIC / SWIFT</span><input name="bic_swift" maxlength="20" value="${v(pay.bic)}" /></label>
+          <div class="full my-billing-actions">
+            <button type="submit" class="primary-button">Salva</button>
+            <button type="button" class="ghost-button" id="myBillingCancel">Annulla</button>
+          </div>
+        </form>
+        <p class="status-message" id="myBillingStatus"></p>
+        <p class="metric-detail">I nuovi dati compaiono sulle fatture generate da ora in poi.</p>
+      </article>`;
+  }
+  return `
+      <article class="card">
+        <div class="card-head"><h3>Dati di fatturazione</h3>
+          ${canEdit ? `<button type="button" class="ghost-button" id="myBillingEdit">Modifica</button>` : ""}</div>
+        <dl class="my-dl">
+          <dt>Intestatario</dt><dd>${dash(pay.billingName || me.fullName)}</dd>
+          <dt>Indirizzo</dt><dd>${dash(pay.billingAddress)}</dd>
+          <dt>P.IVA / C.F.</dt><dd>${dash(pay.taxId)}</dd>
+          <dt>Email fatture</dt><dd>${dash(pay.billingEmail || me.email)}</dd>
+          <dt>Intestatario conto</dt><dd>${dash(pay.bankHolder || pay.billingName)}</dd>
+          <dt>Banca</dt><dd>${dash(pay.bankName)}</dd>
+          <dt>IBAN</dt><dd>${pay.iban ? escapeHtml(formatIban(pay.iban)) : `<span class="muted">-</span>`}</dd>
+          <dt>BIC / SWIFT</dt><dd>${dash(pay.bic)}</dd>
+        </dl>
+        <p class="status-message" id="myBillingStatus"></p>
+        <p class="metric-detail">${canEdit ? "Controlla che i dati siano corretti: puoi aggiornarli con Modifica." : "In Vista dipendente puoi solo consultare i dati di un altro utente."}</p>
+      </article>`;
+}
+
+async function saveMyBilling(form) {
+  const f = Object.fromEntries(new FormData(form).entries());
+  const status = document.getElementById("myBillingStatus");
+  const iban = normalizeIban(f.iban);
+  if (iban && !isValidIban(iban)) return setStatus(status, "IBAN non valido: controlla di averlo copiato per intero.", "error");
+  const btn = form.querySelector("button[type=submit]");
+  btn.disabled = true;
+  setStatus(status, "Salvataggio...");
+  const { error } = await supabaseClient.rpc("update_my_billing", {
+    p_billing_name: f.billing_name.trim(),
+    p_billing_email: f.billing_email.trim(),
+    p_billing_address: f.billing_address.trim(),
+    p_tax_id: f.tax_id.trim(),
+    p_bank_holder: f.bank_holder.trim(),
+    p_bank_name: f.bank_name.trim(),
+    p_iban: iban,
+    p_bic_swift: f.bic_swift.trim()
+  });
+  btn.disabled = false;
+  if (error) {
+    return setStatus(status, /update_my_billing|function/i.test(error.message) && !/non valid|troppo lungo|non e' attiva/i.test(error.message)
+      ? "La modifica non è ancora disponibile: l'HR deve completare la configurazione del portale."
+      : error.message, "error");
+  }
+  state.myBillingEditing = false;
+  if (state.profile.role === "admin") await refreshData();
+  await loadMyCard();
+  setStatus(document.getElementById("myBillingStatus"), "Dati di fatturazione aggiornati.", "success");
 }
 
 async function downloadMyInvoice(id, btn) {
@@ -2667,7 +2736,8 @@ function getPay(employeeId) {
     bankHolder: r.bank_holder || "",
     bankName: r.bank_name || "",
     iban: r.iban || "",
-    bic: r.bic_swift || ""
+    bic: r.bic_swift || "",
+    billingSelfUpdatedAt: r.billing_self_updated_at || null
   };
 }
 
@@ -3462,6 +3532,8 @@ function renderEmployeeSheet() {
     if (refs.empModExpenses) refs.empModExpenses.checked = employee.expensesEnabled !== false;
     if (refs.empModEmail) refs.empModEmail.checked = employee.emailNotifications !== false;
     refs.empBillingName.value = pay.billingName;
+    const selfUpd = document.getElementById("empBillingSelfUpdated");
+    if (selfUpd) selfUpd.textContent = pay.billingSelfUpdatedAt ? ` · aggiornati dal dipendente il ${formatDate(pay.billingSelfUpdatedAt)}` : "";
     refs.empBillingEmail.value = pay.billingEmail;
     refs.empBillingEmail.placeholder = employee.email;
     refs.empBillingAddress.value = pay.billingAddress;

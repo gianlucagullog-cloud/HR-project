@@ -1047,3 +1047,10 @@ body.no-expenses .module-expenses { display: none !important; }
 .inv-table td.inv-extra-pos { color: #1f8a55; }
 .inv-table td.inv-extra-neg { color: #c0392b; }
 .inv-table td.inv-extra-over { color: #b9770e; font-weight: 600; }
+
+/* Modifica dati di fatturazione (dipendente) */
+.my-billing-form { flex-wrap: wrap; }
+.my-billing-form label.full, .my-billing-form .full { flex-basis: 100%; }
+.my-billing-form textarea { resize: vertical; font: inherit; }
+.my-billing-actions { display: flex; gap: 10px; }
+#empBillingSelfUpdated { font-weight: 400; font-size: 0.8rem; }
