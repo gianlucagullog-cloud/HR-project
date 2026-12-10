@@ -1246,7 +1246,7 @@ function renderMyCard() {
   }
   if (refs.myExpenses) {
     refs.myExpenses.innerHTML = expOn
-      ? expensesCardMarkup(me.id, state.myItems || [], state.profile.role === "admin")
+      ? expensesCardMarkup(me.id, state.myItems || [], false) // vista dipendente: niente modifica del totale
       : `<article class="card empty-state">I rimborsi spese non sono attivi per il tuo account.</article>`;
   }
   renderMySim();
@@ -2101,7 +2101,7 @@ function expensesCardMarkup(employeeId, items, isAdmin) {
         <td>${formatDate(c.purchase_date)}</td>
         <td>${escapeHtml(c.description)}</td>
         <td class="num">${fmtEur(c.amount)}</td>
-        <td class="num"><button type="button" class="link-button" data-exp-del="${c.id}" data-exp-emp="${employeeId}">Elimina</button></td>
+        <td class="num"><button type="button" class="link-button" data-exp-del="${c.id}" data-exp-emp="${employeeId}">${isAdmin ? "Elimina" : "Annulla"}</button></td>
       </tr>`).join("") : `<tr><td colspan="4" class="empty-state">Nessuna spesa inserita.</td></tr>`;
   const paidRows = b.paid.length ? b.paid.slice().sort((x, y) => y.month.localeCompare(x.month)).map((i) => `
       <tr><td>${monthName(i.month.slice(0, 7))}</td><td>${escapeHtml(i.description || "Rimborso")}</td><td class="num">${fmtEur(i.amount)}</td><td></td></tr>`).join("")
@@ -2118,7 +2118,8 @@ function expensesCardMarkup(employeeId, items, isAdmin) {
         <div class="metric-card"><span class="metric-label">Totale da rimborsare</span>
           <strong class="metric-value">${fmtEur(b.due)}</strong>
           <span class="metric-detail">${b.adjust ? "importo impostato a mano − rimborsi successivi" : "spese richieste − già rimborsate"}</span>
-          ${isAdmin ? `<button type="button" class="link-button" data-exp-edit="${employeeId}">Modifica totale</button>` : ""}</div>
+          ${isAdmin ? `<button type="button" class="link-button" data-exp-edit="${employeeId}">Modifica totale</button>`
+            : `<span class="metric-detail">Calcolato dalle spese inserite: per cambiarlo aggiungi o annulla una spesa.</span>`}</div>
         <div class="metric-card"><span class="metric-label">Spese richieste</span><strong class="metric-value">${fmtEur(b.requested)}</strong>
           <span class="metric-detail">${b.claims.length} ${b.claims.length === 1 ? "voce" : "voci"}</span></div>
         <div class="metric-card"><span class="metric-label">Già rimborsate in fattura</span><strong class="metric-value">${fmtEur(b.reimbursed)}</strong>
@@ -2147,6 +2148,7 @@ function expensesCardMarkup(employeeId, items, isAdmin) {
 // Admin: imposta a mano il totale da rimborsare. Si salva come rettifica, così le
 // voci "Rimborso" aggiunte dopo in fattura continuano a farlo scendere.
 async function editExpenseTotal(employeeId) {
+  if (state.profile?.role !== "admin" || state.activeView !== "employees") return; // solo HR, dalla scheda in Dipendenti
   const items = state.activeView === "employees" ? state.payItemsAll : (state.myItems || []);
   const b = expenseBalance(employeeId, items);
   const ans = prompt("Nuovo totale da rimborsare (€):\n\nI rimborsi che inserirai in fattura da ora in poi lo faranno scendere.", b.due.toFixed(2));
@@ -2182,7 +2184,7 @@ async function addClaim(form) {
 }
 
 async function deleteClaim(btn) {
-  if (!confirm("Eliminare questa spesa? Il totale da rimborsare si aggiorna di conseguenza.")) return;
+  if (!confirm("Annullare questa richiesta di rimborso? Il totale da rimborsare si aggiorna di conseguenza.")) return;
   const { error } = await supabaseClient.from("expense_claims").delete().eq("id", btn.dataset.expDel);
   if (error) return alert(`Spesa non eliminata: ${error.message}`);
   await reloadAfterClaims(btn.dataset.expEmp);
