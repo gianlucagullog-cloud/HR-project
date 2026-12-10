@@ -1056,7 +1056,7 @@ function renderMyCard() {
       <span class="my-rev-split">
         <span><span class="metric-detail">Ferie non godute${rev.daily ? ` (${rev.extraDays >= 0 ? "+" : "−"}${fmtDays(Math.abs(rev.extraDays))} gg)` : ""}</span>
           <b class="${rev.leave >= 0 ? "is-up" : "is-down"}">${rev.leave >= 0 ? "+" : "−"}${fmtEur(Math.abs(rev.leave))}</b></span>
-        <span><span class="metric-detail">Bonus</span><b class="is-up">+${fmtEur(rev.bonus)}</b></span>
+        ${rev.bonus ? `<span><span class="metric-detail">Bonus</span><b class="is-up">+${fmtEur(rev.bonus)}</b></span>` : ""}
         ${rev.refunds ? `<span><span class="metric-detail">Rimborsi spese</span><b>+${fmtEur(rev.refunds)}</b></span>` : ""}
         ${Math.abs(rev.other) >= 1 ? `<span><span class="metric-detail">Altro (importi modificati dall'HR)</span><b class="${rev.other >= 0 ? "is-up" : "is-down"}">${rev.other >= 0 ? "+" : "−"}${fmtEur(Math.abs(rev.other))}</b></span>` : ""}
       </span>` : ""}</div>`;
