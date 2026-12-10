@@ -1102,3 +1102,7 @@ body.no-expenses .module-expenses { display: none !important; }
 
 .my-rev-kpi select { width: auto; padding: 1px 4px; font-size: inherit; font-weight: 700; border-radius: 6px; margin: 0 2px; }
 .my-rev-kpi .metric-detail { max-width: 260px; }
+.my-rev-diff { font-weight: 700; font-size: 0.9rem; margin-top: 2px; }
+.my-rev-diff.is-up { color: #1f8a55; }
+.my-rev-diff.is-down { color: #c0392b; }
+.my-rev-diff .metric-detail { font-weight: 400; display: block; }

@@ -959,9 +959,21 @@ async function generateMyInvoice(btn) {
 // Per i compensi fissi la stima è salario annuo ÷ 12.
 function myPastRevenue(me, basePay, n) {
   const now = currentYm();
-  const out = { total: 0, validated: 0, estimated: 0, estimatedAmount: 0 };
+  const out = { total: 0, validated: 0, estimated: 0, estimatedAmount: 0, contract: 0 };
   for (let i = 1; i <= n; i++) {
     const ym = ymShift(now, -i);
+    // Quota da contratto del mese: salario annuo ÷ 12 (pro rata sui giorni
+    // lavorativi nel mese in cui inizia il contratto)
+    {
+      const cp = payAt(me.id, basePay, ym);
+      const mb = monthBounds(ym);
+      if (!(cp.contractStart && cp.contractStart > mb.end)) {
+        const full = countWorkingDays(mb.start, mb.end);
+        const from = cp.contractStart && cp.contractStart > mb.start ? cp.contractStart : mb.start;
+        const ratio = full ? countWorkingDays(from, mb.end) / full : 1;
+        out.contract += (Number(cp.annualSalary || 0) / 12) * ratio;
+      }
+    }
     const v = state.myValidations.find((x) => x.month.slice(0, 7) === ym);
     if (v) {
       out.total += Number(v.amount || 0);
@@ -982,6 +994,8 @@ function myPastRevenue(me, basePay, n) {
   }
   out.total = Math.round(out.total * 100) / 100;
   out.estimatedAmount = Math.round(out.estimatedAmount * 100) / 100;
+  out.contract = Math.round(out.contract * 100) / 100;
+  out.diff = Math.round((out.total - out.contract) * 100) / 100;
   return out;
 }
 
@@ -1014,7 +1028,9 @@ function renderMyCard() {
         `<option value="${n}"${n === revN ? " selected" : ""}>${n}</option>`).join("")}</select> mesi</span>
       <strong>${fmtEur(rev.total)}</strong>
       <span class="metric-detail">${rev.validated} ${rev.validated === 1 ? "validato" : "validati"}${rev.estimated
-        ? ` · ${rev.estimated} ${rev.estimated === 1 ? "stimato" : "stimati"} a giorni pieni (${fmtEur(rev.estimatedAmount)})` : ""}</span></div>`;
+        ? ` · ${rev.estimated} ${rev.estimated === 1 ? "stimato" : "stimati"} a giorni pieni (${fmtEur(rev.estimatedAmount)})` : ""}</span>
+      ${rev.contract > 0 ? `<span class="my-rev-diff ${rev.diff >= 0 ? "is-up" : "is-down"}">${rev.diff >= 0 ? "+" : "−"}${fmtEur(Math.abs(rev.diff))}
+        <span class="metric-detail">rispetto al contratto nello stesso periodo (${fmtEur(rev.contract)})</span></span>` : ""}</div>`;
   const kpis = hasCard ? (fixed
     ? `<div><span class="metric-label">Salario annuo da contratto</span><strong>${pay.annualSalary ? fmtEur(pay.annualSalary) : "-"}</strong></div>
        ${revKpi}
