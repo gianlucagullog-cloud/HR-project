@@ -960,7 +960,7 @@ async function generateMyInvoice(btn) {
 function myPastRevenue(me, basePay, n) {
   const now = currentYm();
   const out = { total: 0, validated: 0, estimated: 0, estimatedAmount: 0, contract: 0,
-    bonus: 0, refunds: 0, extraDays: 0, daily: false };
+    bonus: 0, refunds: 0, extraDays: 0, leave: 0, daily: false };
   const r2 = (x) => Math.round(x * 100) / 100;
   for (let i = 1; i <= n; i++) {
     const ym = ymShift(now, -i);
@@ -981,8 +981,9 @@ function myPastRevenue(me, basePay, n) {
     const bonus = sumKind("Bonus"), refunds = sumKind("Rimborso");
 
     const v = state.myValidations.find((x) => x.month.slice(0, 7) === ym);
-    let amount, worked;
+    let amount, worked, rate = effectiveRate(pay, year);
     if (v) {
+      if (Number(v.daily_rate)) rate = Number(v.daily_rate);
       amount = Number(v.amount || 0);
       worked = v.worked_days != null && v.worked_days !== "" ? Number(v.worked_days) : countWorkingDays(effStart, end);
       out.validated++;
@@ -998,7 +999,12 @@ function myPastRevenue(me, basePay, n) {
     out.total += amount;
     out.bonus += bonus;
     out.refunds += refunds;
-    if (daily) { out.daily = true; out.extraDays += worked - ordinaryDays(pay, ym); }
+    if (daily) {
+      const extra = worked - ordinaryDays(pay, ym);
+      out.daily = true;
+      out.extraDays += extra;
+      out.leave += extra * rate;
+    }
   }
   out.total = r2(out.total);
   out.estimatedAmount = r2(out.estimatedAmount);
@@ -1007,9 +1013,11 @@ function myPastRevenue(me, basePay, n) {
   out.refunds = r2(out.refunds);
   out.extraDays = r2(out.extraDays);
   out.diff = r2(out.total - out.contract);
-  // Il resto della differenza viene dai giorni: fatturati oltre i 19 ordinari al mese
-  // (ferie non godute) o sotto (ferie godute oltre la quota)
-  out.leave = r2(out.diff - out.bonus - out.refunds);
+  // Ferie non godute = giorni fatturati oltre i 19 ordinari al mese × tariffa
+  // (negativo = ferie godute oltre la quota). Il resto della differenza sono
+  // importi modificati a mano dall'HR o arrotondamenti.
+  out.leave = r2(out.leave);
+  out.other = r2(out.diff - out.leave - out.bonus - out.refunds);
   return out;
 }
 
@@ -1050,6 +1058,7 @@ function renderMyCard() {
           <b class="${rev.leave >= 0 ? "is-up" : "is-down"}">${rev.leave >= 0 ? "+" : "−"}${fmtEur(Math.abs(rev.leave))}</b></span>
         <span><span class="metric-detail">Bonus</span><b class="is-up">+${fmtEur(rev.bonus)}</b></span>
         ${rev.refunds ? `<span><span class="metric-detail">Rimborsi spese</span><b>+${fmtEur(rev.refunds)}</b></span>` : ""}
+        ${Math.abs(rev.other) >= 1 ? `<span><span class="metric-detail">Altro (importi modificati dall'HR)</span><b class="${rev.other >= 0 ? "is-up" : "is-down"}">${rev.other >= 0 ? "+" : "−"}${fmtEur(Math.abs(rev.other))}</b></span>` : ""}
       </span>` : ""}</div>`;
   const kpis = hasCard ? (fixed
     ? `<div><span class="metric-label">Salario annuo da contratto</span><strong>${pay.annualSalary ? fmtEur(pay.annualSalary) : "-"}</strong></div>
