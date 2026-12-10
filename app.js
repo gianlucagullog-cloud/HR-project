@@ -333,6 +333,7 @@ function bindEvents() {
   });
   // La mia scheda: periodo del fatturato (3/6/9/12 mesi)
   refs.myCard?.addEventListener("change", (e) => {
+    if (e.target.id === "myLeaveYear") { state.myLeaveYear = Number(e.target.value); renderMyCard(); }
     if (e.target.id === "myRevMonths") { state.myRevMonths = Number(e.target.value); renderMyCard(); }
   });
   // Fatture (dipendente): salvataggio dei propri dati di fatturazione
@@ -1040,8 +1041,16 @@ function renderMyCard() {
   const fixed = pay.payType === "fixed";
   const year = new Date().getFullYear();
   const lb = computeLeaveBalance(me, pay, year);
-  const pct = lb.total ? Math.min(100, Math.round((lb.used / lb.total) * 100)) : 0;
   const dash = (v) => (v ? escapeHtml(v) : `<span class="muted">-</span>`);
+  // Saldo ferie: ogni anno riparte dalla quota (33 gg), senza riporto. Si possono
+  // consultare gli anni passati dal 2026 (o dall'inizio contratto) in poi.
+  const firstLeaveYear = Math.max(DAYS_LEAVE_YEAR, pay.contractStart ? Number(pay.contractStart.slice(0, 4)) : year);
+  const leaveYears = [];
+  for (let y = year; y >= Math.min(firstLeaveYear, year); y--) leaveYears.push(y);
+  const leaveYear = leaveYears.includes(state.myLeaveYear) ? state.myLeaveYear : year;
+  const lbY = leaveYear === year ? lb : computeLeaveBalance(me, pay, leaveYear);
+  const pastYear = leaveYear < year;
+  const pct = lbY.total ? Math.min(100, Math.round((lbY.used / lbY.total) * 100)) : 0;
 
   // Salario effettivamente generato nell'anno: somma delle fatture validate
   const generated = state.myValidations.filter((v) => v.month.startsWith(String(year)));
@@ -1180,16 +1189,19 @@ function renderMyCard() {
     ${hasCard ? "" : `<article class="card empty-state">La tua scheda contrattuale non è ancora stata compilata dall'HR.</article>`}
 
     <article class="card">
-        <div class="card-head"><h3>Saldo ferie <span class="muted">${year}</span></h3></div>
+        <div class="card-head"><h3>Saldo ferie <span class="muted">${leaveYear}</span></h3>
+          ${leaveYears.length > 1 ? `<label class="inv-template-pick"><span>Anno</span><select id="myLeaveYear">${leaveYears.map((y) =>
+            `<option value="${y}"${y === leaveYear ? " selected" : ""}>${y}</option>`).join("")}</select></label>` : ""}</div>
+        ${pastYear ? `<p class="metric-detail">Anno chiuso: le ferie non godute non passano all'anno successivo, che riparte da ${lb.quota} giorni.</p>` : ""}
         <div class="leave-grid">
-          <div class="metric-card"><span class="metric-label">Totale spettante</span><strong class="metric-value">${fmtDays(lb.total)} gg</strong>
-            <span class="metric-detail">${lb.months < 12 ? `Pro-rata ${lb.months}/12 di ${lb.quota} gg` : `Quota annua ${lb.quota} gg`}</span></div>
-          <div class="metric-card"><span class="metric-label">Godute</span><strong class="metric-value">${fmtDays(lb.used)} gg</strong><span class="metric-detail">${lb.daysMode ? `Lavorabili − lavorati (${lb.daysMonths} ${lb.daysMonths === 1 ? "mese" : "mesi"})` : "Ferie approvate"}</span></div>
-          <div class="metric-card"><span class="metric-label">In attesa</span><strong class="metric-value">${fmtDays(lb.pending)} gg</strong><span class="metric-detail">Da approvare</span></div>
-          <div class="metric-card"><span class="metric-label">Residue</span><strong class="metric-value ${lb.remaining < 0 ? "negative" : ""}">${fmtDays(lb.remaining)} gg</strong><span class="metric-detail">Totale − godute</span></div>
+          <div class="metric-card"><span class="metric-label">Totale spettante</span><strong class="metric-value">${fmtDays(lbY.total)} gg</strong>
+            <span class="metric-detail">${lbY.months < 12 ? `Pro-rata ${lbY.months}/12 di ${lbY.quota} gg` : `Quota annua ${lbY.quota} gg`}</span></div>
+          <div class="metric-card"><span class="metric-label">Godute</span><strong class="metric-value">${fmtDays(lbY.used)} gg</strong><span class="metric-detail">${lbY.daysMode ? `Lavorabili − lavorati (${lbY.daysMonths} ${lbY.daysMonths === 1 ? "mese" : "mesi"})` : "Ferie approvate"}</span></div>
+          <div class="metric-card"><span class="metric-label">In attesa</span><strong class="metric-value">${fmtDays(lbY.pending)} gg</strong><span class="metric-detail">Da approvare</span></div>
+          <div class="metric-card"><span class="metric-label">${pastYear ? "Non godute" : "Residue"}</span><strong class="metric-value ${lbY.remaining < 0 ? "negative" : ""}">${fmtDays(lbY.remaining)} gg</strong><span class="metric-detail">Totale − godute</span></div>
         </div>
         <div class="progress-track"><div class="progress-bar" style="width:${pct}%"></div></div>
-        <p class="metric-detail">Altre assenze approvate nell'anno: Permessi ${fmtDays(lb.permessi)} gg · Malattia ${fmtDays(lb.malattia)} gg</p>
+        <p class="metric-detail">Altre assenze approvate nell'anno: Permessi ${fmtDays(lbY.permessi)} gg · Malattia ${fmtDays(lbY.malattia)} gg</p>
       </article>`;
 
   if (refs.myInvoices) {
